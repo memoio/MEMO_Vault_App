@@ -157,7 +157,7 @@ Authorization: Bearer <新实例的外部授权 Key>
 
 - 有效 Key 能连接、发现获授权的工具并读取测试数据；确认不同项目和工具权限不会交叉。
 - 无效、过期或已吊销 Key 被拒绝；测试结束后吊销临时授权。
-- 固定 Pack 先用 `get_pack_info` 检查。`read_memory_pack` 一旦成功交付，会消耗单次授权，不要自动重试。
+- 固定 Pack 可先用 `get_pack_info` 检查。在授权有效期内可重复调用 `read_memory_pack`，每次调用仍需满足当前访问和支付规则。
 - 用所选真实客户端复测；MCP Inspector 是可选测试客户端，不是服务器依赖。当前方案采用静态 Bearer Key，没有 OAuth；浏览器网页直接跨域请求需要额外 CORS 支持，不能保证任意在线测试网站可用。
 
 如失败，检查 `sudo journalctl -u memo-mcp -n 50 --no-pager`、`sudo journalctl -u memo-gateway -n 50 --no-pager` 及代理日志，提交排障信息前移除 Key、个人记忆内容和其他敏感信息。修改、重启及回滚由管理员按维护流程执行。

@@ -11,6 +11,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Self
 
+from everos.component.utils.datetime import get_utc_now
+
 _SCHEMA = """
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -292,6 +294,55 @@ CREATE TABLE IF NOT EXISTS agent_vault_deliveries (
 );
 CREATE INDEX IF NOT EXISTS ix_agent_vault_deliveries_created
     ON agent_vault_deliveries(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS vault_email_users (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    display_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    last_login_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS vault_agent_id_registrations (
+    id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending_payment',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vault_registration_payments (
+    registration_id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL,
+    payer TEXT NOT NULL,
+    quotation TEXT NOT NULL,
+    tx_hash TEXT UNIQUE,
+    user_id TEXT,
+    active_name TEXT UNIQUE,
+    active_payer TEXT UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS vault_user_spaces (
+    user_id TEXT PRIMARY KEY REFERENCES vault_email_users(id),
+    namespace TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS vault_plugin_tokens (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES vault_email_users(id),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vault_auth_sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    email TEXT NOT NULL,
+    display_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    expires_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_vault_auth_sessions_expires
+    ON vault_auth_sessions(expires_at);
 """
 
 
@@ -385,12 +436,16 @@ class VaultStore:
     @staticmethod
     def _migrate_memory_revision(connection: sqlite3.Connection) -> None:
         """Separate lifecycle revisions from candidate-review revisions."""
-        version = connection.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+        version = connection.execute(
+            "SELECT MAX(version) FROM schema_version"
+        ).fetchone()[0]
         if version is None or version < 2:
             connection.execute(
                 "UPDATE memories SET revision = 1 WHERE lifecycle_status = 'active'"
             )
-            connection.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (2)")
+            connection.execute(
+                "INSERT OR IGNORE INTO schema_version(version) VALUES (2)"
+            )
 
     @staticmethod
     def _migrate_export_metadata(connection: sqlite3.Connection) -> None:
@@ -433,7 +488,12 @@ class VaultStore:
                     format,
                     json.dumps(sorted(item_revisions), separators=(",", ":")),
                     content_sha256,
-                    json.dumps(metadata, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                    json.dumps(
+                        metadata,
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ),
                     created_at,
                 ),
             )
@@ -468,9 +528,7 @@ class VaultStore:
                AND namespace IS NOT NULL AND namespace != ''"""
         ).fetchall()
         for batch_id, old_namespace in legacy_batches:
-            project_id = re.sub(
-                r"[^a-z0-9_-]+", "-", old_namespace.lower()
-            ).strip("-_")
+            project_id = re.sub(r"[^a-z0-9_-]+", "-", old_namespace.lower()).strip("-_")
             project_id = project_id[:64].strip("-_") or "personal"
             if not project_id[0].isalnum():
                 project_id = f"project-{project_id}"[:64]
@@ -532,12 +590,22 @@ class VaultStore:
             project["full_path"] = "/" + "/".join(parts)
             project["depth"] = depth
             result.append(project)
-        result.sort(key=lambda project: (str(project["full_path"]).casefold(), str(project["project_id"])))
+        result.sort(
+            key=lambda project: (
+                str(project["full_path"]).casefold(),
+                str(project["project_id"]),
+            )
+        )
         return result
 
-    def expand_project_scope(self, selected: list[str], allowed: list[str] | None = None) -> list[str]:
+    def expand_project_scope(
+        self, selected: list[str], allowed: list[str] | None = None
+    ) -> list[str]:
         projects = self.list_projects()
-        parents = {str(project["project_id"]): project["parent_project_id"] for project in projects}
+        parents = {
+            str(project["project_id"]): project["parent_project_id"]
+            for project in projects
+        }
         roots = set(selected)
         candidates = allowed if allowed is not None else list(parents)
         result: list[str] = []
@@ -578,14 +646,20 @@ class VaultStore:
                 (identity["app_id"], parent_project_id, name),
             ).fetchone()
             if duplicate is not None:
-                raise ValueError("A project with this name already exists under the selected parent.")
+                raise ValueError(
+                    "A project with this name already exists under the selected parent."
+                )
             connection.execute(
                 """INSERT INTO project_spaces
                    (app_id, project_id, name, parent_project_id, description)
                    VALUES (?, ?, ?, ?, ?)""",
                 (identity["app_id"], project_id, name, parent_project_id, description),
             )
-        return next(project for project in self.list_projects() if project["project_id"] == project_id)
+        return next(
+            project
+            for project in self.list_projects()
+            if project["project_id"] == project_id
+        )
 
     def has_project(self, project_id: str) -> bool:
         identity = self.get_identity()
@@ -596,6 +670,268 @@ class VaultStore:
                     (identity["app_id"], project_id),
                 ).fetchone()
                 is not None
+            )
+
+    def user_space(self, user_id: str) -> str:
+        """Bind legacy data once, then allocate a separate durable space per account."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute(
+                "SELECT 1 FROM vault_user_spaces WHERE namespace = 'legacy'"
+            ).fetchone():
+                first = db.execute(
+                    "SELECT id FROM vault_email_users ORDER BY created_at, id LIMIT 1"
+                ).fetchone()
+                if first:
+                    db.execute(
+                        "INSERT OR IGNORE INTO vault_user_spaces VALUES (?, 'legacy')",
+                        (first["id"],),
+                    )
+            row = db.execute(
+                "SELECT namespace FROM vault_user_spaces WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            if row is None:
+                if not db.execute(
+                    "SELECT 1 FROM vault_email_users WHERE id = ?", (user_id,)
+                ).fetchone():
+                    raise ValueError("Unknown account")
+                namespace = uuid.uuid4().hex
+                db.execute(
+                    "INSERT INTO vault_user_spaces VALUES (?, ?)", (user_id, namespace)
+                )
+                return namespace
+            return row["namespace"]
+
+    def user_spaces(self) -> list[dict]:
+        with self.connect() as db:
+            return [dict(row) for row in db.execute("SELECT * FROM vault_user_spaces")]
+
+    def issue_plugin_token(self, user_id: str, token_hash: str) -> None:
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM vault_plugin_tokens WHERE user_id = ?", (user_id,))
+            db.execute(
+                "INSERT INTO vault_plugin_tokens VALUES (?, ?, ?)",
+                (token_hash, user_id, get_utc_now().isoformat()),
+            )
+
+    def plugin_token_user(self, token_hash: str) -> dict | None:
+        with self.connect() as db:
+            row = db.execute(
+                """SELECT u.id, u.email, u.display_name
+                             FROM vault_plugin_tokens t JOIN vault_email_users u ON u.id = t.user_id
+                             WHERE t.token_hash = ?""",
+                (token_hash,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def revoke_plugin_token(self, user_id: str) -> None:
+        with self.connect() as db:
+            db.execute("DELETE FROM vault_plugin_tokens WHERE user_id = ?", (user_id,))
+
+    def create_agent_id_registration(
+        self, *, agent_id: str, password_hash: str, created_at: str
+    ) -> str:
+        registration_id = f"areg_{uuid.uuid4().hex}"
+        with self.connect() as connection:
+            connection.execute(
+                """INSERT INTO vault_agent_id_registrations
+                   (id, agent_id, password_hash, created_at) VALUES (?, ?, ?, ?)""",
+                (registration_id, agent_id, password_hash, created_at),
+            )
+        return registration_id
+
+    def get_agent_registration(self, registration_id: str) -> dict | None:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT * FROM vault_agent_id_registrations WHERE id = ?",
+                (registration_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def agent_registration_conflicts(
+        self, registration_id: str, name: str, payer: str
+    ) -> bool:
+        with self.connect() as db:
+            return (
+                db.execute(
+                    """SELECT 1 FROM vault_registration_payments
+                   WHERE registration_id != ?
+                     AND (active_name = ? OR active_payer = ?)""",
+                    (registration_id, name, payer.lower()),
+                ).fetchone()
+                is not None
+            )
+
+    def bind_registration_payment(self, registration: dict, quotation: dict) -> dict:
+        import json
+
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """INSERT OR IGNORE INTO vault_registration_payments
+                       (registration_id, agent_id, payer, quotation) VALUES (?, ?, ?, ?)""",
+                (
+                    registration["id"],
+                    registration["agent_id"],
+                    quotation["payer"].lower(),
+                    json.dumps(quotation),
+                ),
+            )
+            row = db.execute(
+                "SELECT * FROM vault_registration_payments WHERE registration_id = ?",
+                (registration["id"],),
+            ).fetchone()
+            current = json.loads(row["quotation"])
+            if (
+                current["orderId"] == quotation["orderId"]
+                and current["order"]["deadline"] < get_utc_now().timestamp()
+                and not row["user_id"]
+            ):
+                db.execute(
+                    "UPDATE vault_registration_payments SET quotation = ? WHERE registration_id = ?",
+                    (json.dumps(quotation), registration["id"]),
+                )
+                row = db.execute(
+                    "SELECT * FROM vault_registration_payments WHERE registration_id = ?",
+                    (registration["id"],),
+                ).fetchone()
+        return dict(row)
+
+    def get_registration_payment(self, registration_id: str) -> dict | None:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT * FROM vault_registration_payments WHERE registration_id = ?",
+                (registration_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def activate_agent_registration(self, registration: dict, tx_hash: str) -> dict:
+        now = get_utc_now().isoformat()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            payment = db.execute(
+                "SELECT * FROM vault_registration_payments WHERE registration_id = ?",
+                (registration["id"],),
+            ).fetchone()
+            if payment is None:
+                raise ValueError("Registration invoice unavailable")
+            if payment["user_id"]:
+                if payment["tx_hash"] != tx_hash.lower():
+                    raise ValueError("Registration already paid using another receipt")
+                user_id = payment["user_id"]
+            else:
+                user_id = f"usr_{uuid.uuid4().hex[:16]}"
+                db.execute(
+                    """INSERT INTO vault_email_users
+                    (id, email, password_hash, display_name, created_at) VALUES (?, ?, ?, ?, ?)""",
+                    (
+                        user_id,
+                        registration["agent_id"],
+                        registration["password_hash"],
+                        registration["agent_id"],
+                        now,
+                    ),
+                )
+                db.execute(
+                    """UPDATE vault_registration_payments SET tx_hash = ?, user_id = ?,
+                    active_name = agent_id, active_payer = payer WHERE registration_id = ?""",
+                    (tx_hash.lower(), user_id, registration["id"]),
+                )
+                db.execute(
+                    "UPDATE vault_agent_id_registrations SET status = 'active' WHERE id = ?",
+                    (registration["id"],),
+                )
+            user = db.execute(
+                "SELECT id, email, display_name FROM vault_email_users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+        return dict(user)
+
+    def create_email_user(
+        self,
+        *,
+        email: str,
+        password_hash: str,
+        display_name: str,
+        created_at: str,
+    ) -> dict[str, str]:
+        user_id = f"usr_{uuid.uuid4().hex[:16]}"
+        with self.connect() as connection:
+            connection.execute(
+                """INSERT INTO vault_email_users
+                   (id, email, password_hash, display_name, created_at, last_login_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (user_id, email, password_hash, display_name, created_at, created_at),
+            )
+        return {
+            "id": user_id,
+            "email": email,
+            "display_name": display_name,
+        }
+
+    def get_email_user_by_email(self, email: str) -> dict[str, str] | None:
+        with self.connect() as connection:
+            row = connection.execute(
+                """SELECT id, email, password_hash, display_name, created_at, last_login_at
+                   FROM vault_email_users WHERE email = ?""",
+                (email,),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def touch_email_user_login(self, user_id: str, logged_in_at: str) -> None:
+        with self.connect() as connection:
+            connection.execute(
+                "UPDATE vault_email_users SET last_login_at = ? WHERE id = ?",
+                (logged_in_at, user_id),
+            )
+
+    def create_auth_session(
+        self,
+        *,
+        token_hash: str,
+        user_id: str,
+        email: str,
+        display_name: str,
+        created_at: str,
+        expires_at: float,
+        now_ts: float,
+    ) -> None:
+        with self.connect() as connection:
+            connection.execute(
+                "DELETE FROM vault_auth_sessions WHERE expires_at <= ?",
+                (now_ts,),
+            )
+            connection.execute(
+                """INSERT OR REPLACE INTO vault_auth_sessions
+                   (token_hash, user_id, email, display_name, created_at, expires_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (token_hash, user_id, email, display_name, created_at, expires_at),
+            )
+
+    def get_auth_session(
+        self, token_hash: str, *, now_ts: float
+    ) -> dict[str, str] | None:
+        with self.connect() as connection:
+            row = connection.execute(
+                """SELECT user_id, email, display_name, expires_at
+                   FROM vault_auth_sessions
+                   WHERE token_hash = ? AND expires_at > ?""",
+                (token_hash, now_ts),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "id": str(row["user_id"]),
+            "email": str(row["email"]),
+            "display_name": str(row["display_name"]),
+        }
+
+    def delete_auth_session(self, token_hash: str) -> None:
+        with self.connect() as connection:
+            connection.execute(
+                "DELETE FROM vault_auth_sessions WHERE token_hash = ?",
+                (token_hash,),
             )
 
     @contextmanager

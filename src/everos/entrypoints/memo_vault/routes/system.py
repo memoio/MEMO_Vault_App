@@ -29,7 +29,7 @@ async def health(request: Request) -> ApiEnvelope[HealthData]:
             everos_status="online" if everos_health.reachable else "offline",
             everos_checked_at=datetime.now(UTC).isoformat(),
             everos_base_url=settings.everos_base_url,
-            data_dir=str(settings.data_dir),
+            data_dir=str(request.app.state.vault_store.data_dir),
             app_id=identity["app_id"],
             user_id=identity["user_id"],
             agent_id=identity["agent_id"],

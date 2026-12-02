@@ -23,7 +23,7 @@ def legacy_vault_owner_context(request, monkeypatch):
 
     module = importlib.import_module("everos.entrypoints.memo_vault.app")
     app = module.app
-    security = SimpleNamespace(check=lambda _: None)
+    security = SimpleNamespace(check=lambda _: None, demo_access=True)
     monkeypatch.setattr(module, "OwnerSecurity", lambda *args, **kwargs: security)
 
     monkeypatch.setattr(

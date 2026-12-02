@@ -20,6 +20,7 @@ from tests.unit.test_entrypoints.test_api.test_routes.test_memo_vault_exports im
 @pytest.fixture
 def runtime(tmp_path, monkeypatch):
     monkeypatch.setenv("MEMO_VAULT_PUBLIC_DEMO", "0")
+    monkeypatch.setenv("MEMO_VAULT_REQUIRE_PACK_PAYMENT", "0")
     store = VaultStore(tmp_path)
     store.initialize()
     adapter = FakeAdapter()
@@ -40,12 +41,24 @@ def runtime(tmp_path, monkeypatch):
     owner.state.everos_adapter = adapter
     configure_gateway(owner, store, adapter)
     owner.state.owner_security = OwnerSecurity(
-        tmp_path, allowed_origins=["http://vault.test"]
+        tmp_path, store=store, allowed_origins=["http://vault.test"]
     )
     install_owner_security(owner)
     owner.include_router(router, prefix="/api/v1")
     external = create_external_app(store=store, adapter=adapter)
     return owner, external, adapter
+
+
+async def _authenticate(client: httpx.AsyncClient, email: str = "owner@vault.test") -> str:
+    login = await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "OwnerPassword123"},
+        headers={"Origin": "http://vault.test"},
+    )
+    assert login.status_code == 201, login.text
+    csrf = login.json()["csrf_token"]
+    client.headers["X-Vault-CSRF"] = csrf
+    return csrf
 
 
 @pytest.mark.asyncio
@@ -55,20 +68,19 @@ async def test_owner_requires_session_and_cross_origin_is_rejected(runtime):
         transport=httpx.ASGITransport(app=owner), base_url="http://vault.test"
     ) as c:
         assert (await c.get("/api/v1/grants")).status_code == 401
-        token = owner.state.owner_security.bootstrap_path.read_text().strip()
         assert (
             await c.post(
-                "/api/v1/auth/session",
-                json={"token": token},
+                "/api/v1/auth/register",
+                json={"email": "owner@vault.test", "password": "OwnerPassword123"},
                 headers={"Origin": "http://evil.test"},
             )
         ).status_code == 403
         login = await c.post(
-            "/api/v1/auth/session",
-            json={"token": token},
+            "/api/v1/auth/register",
+            json={"email": "owner@vault.test", "password": "OwnerPassword123"},
             headers={"Origin": "http://vault.test"},
         )
-        assert login.status_code == 200
+        assert login.status_code == 201
         assert (await c.post("/api/v1/gateway/resume")).status_code == 403
         csrf = login.json()["csrf_token"]
         assert (
@@ -174,12 +186,11 @@ async def test_fixed_pack_owner_approval_ask_and_draft_are_single_use(runtime):
         ).router,
         prefix="/api/v1",
     )
-    token = owner.state.owner_security.bootstrap_path.read_text().strip()
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=owner),
         base_url="http://vault.test",
-        headers={"Authorization": "Bearer " + token},
     ) as c:
+        await _authenticate(c)
         config = {
             "namespaces": ["personal"],
             "kinds": ["fact", "episode", "profile"],
@@ -236,7 +247,7 @@ async def test_fixed_pack_owner_approval_ask_and_draft_are_single_use(runtime):
         }
         assert (
             await c.post(f"/api/v1/external/packs/{grant['pack_id']}/deliver")
-        ).status_code == 403
+        ).status_code == 200
 
 
 @pytest.mark.asyncio
@@ -359,7 +370,6 @@ async def test_gateway_aborts_oversized_upstream_scan_before_reading_all_pages(r
 @pytest.mark.asyncio
 async def test_owner_creation_retry_cannot_duplicate_or_reveal_credential(runtime):
     owner, _, _ = runtime
-    token = owner.state.owner_security.bootstrap_path.read_text().strip()
     body = {
         "subject": "retry",
         "purpose": "test",
@@ -367,15 +377,12 @@ async def test_owner_creation_retry_cannot_duplicate_or_reveal_credential(runtim
         "confirm_transfer": True,
         "confirm_future_allow": True,
     }
-    headers = {
-        "Authorization": "Bearer " + token,
-        "Idempotency-Key": "creation_retry_1234567890",
-    }
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=owner),
         base_url="http://vault.test",
-        headers=headers,
+        headers={"Idempotency-Key": "creation_retry_1234567890"},
     ) as c:
+        await _authenticate(c)
         first = await c.post("/api/v1/grants", json=body)
         assert first.status_code == 200
         repeated = await c.post("/api/v1/grants", json=body)
@@ -395,12 +402,11 @@ async def test_preference_memory_can_be_used_in_fixed_pack_and_context(runtime):
     )
     with owner.state.vault_store.connect() as connection:
         connection.execute("UPDATE memories SET kind='preference' WHERE id='visible'")
-    token = owner.state.owner_security.bootstrap_path.read_text().strip()
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=owner),
         base_url="http://vault.test",
-        headers={"Authorization": "Bearer " + token},
     ) as c:
+        await _authenticate(c)
         config = {
             "namespaces": ["personal"],
             "kinds": ["profile"],
@@ -457,12 +463,11 @@ async def test_owner_can_verify_token_matches_selected_grant(runtime):
             mode="json"
         )
     )
-    owner_token = owner.state.owner_security.bootstrap_path.read_text().strip()
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=owner),
         base_url="http://vault.test",
-        headers={"Authorization": "Bearer " + owner_token},
     ) as client:
+        await _authenticate(client)
         good = await client.post(
             f"/api/v1/grants/{first['id']}/verify-token", json={"token": first["token"]}
         )
@@ -487,13 +492,12 @@ async def test_owner_connection_test_forwards_to_gateway(runtime, monkeypatch):
         ).model_dump(mode="json")
     )
     repo.set_paused(False)
-    owner_token = owner.state.owner_security.bootstrap_path.read_text().strip()
     real_client = httpx.AsyncClient
     async with real_client(
         transport=httpx.ASGITransport(app=owner),
         base_url="http://vault.test",
-        headers={"Authorization": "Bearer " + owner_token},
     ) as client:
+        await _authenticate(client)
 
         def gateway_client(**kwargs):
             return real_client(transport=httpx.ASGITransport(app=external), **kwargs)
@@ -535,12 +539,11 @@ async def test_owner_connection_test_forwards_to_gateway(runtime, monkeypatch):
 @pytest.mark.asyncio
 async def test_owner_recovers_encrypted_grant_token_after_restart(runtime):
     owner, _, _ = runtime
-    owner_token = owner.state.owner_security.bootstrap_path.read_text().strip()
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=owner),
         base_url="http://vault.test",
-        headers={"Authorization": "Bearer " + owner_token},
     ) as client:
+        await _authenticate(client)
         created = await client.post(
             "/api/v1/grants",
             json={
@@ -584,14 +587,13 @@ async def test_old_grant_token_can_be_saved_only_after_validation(runtime):
             subject="legacy", purpose="test", project_ids=["personal"]
         ).model_dump(mode="json")
     )
-    token = owner.state.owner_security.bootstrap_path.read_text().strip()
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=owner),
         base_url="http://vault.test",
     ) as client:
         path = f"/api/v1/grants/{grant['id']}/credential"
         assert (await client.post(path)).status_code == 401
-        client.headers["Authorization"] = "Bearer " + token
+        await _authenticate(client)
         assert (await client.post(path)).status_code == 404
         verified = await client.post(
             f"/api/v1/grants/{grant['id']}/verify-token", json={"token": grant["token"]}

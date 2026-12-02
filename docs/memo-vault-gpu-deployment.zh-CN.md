@@ -407,7 +407,7 @@ systemctl is-active memo-gateway memo-mcp  # 如已启用远程 MCP
 curl --noproxy '*' -sS -o /dev/null -w 'HTTP %{http_code}\n' http://127.0.0.1:8767/mcp
 ```
 
-从服务器外验证 `https://<实际访问域名>/mcp` 的无凭据请求返回 401，不能返回前端 HTML；再在支持 **Streamable HTTP + 自定义 Bearer 请求头**的 MCP 客户端填写 URL 和外部授权 Key，验证连接、工具发现和允许范围内的一次读取。撤销测试授权后，再验证连接或调用被拒绝；使用两个权限不同的 Key 验证不能交叉访问。固定 Pack 的 `read_memory_pack` 成功后会消耗一次授权，验收时先使用不消耗授权的 `get_pack_info`。不要在日志、截图、命令行参数或聊天中暴露真实 Key。使用受控客户端进行真实连接验证；仅用 `/health`、页面展示地址或 Inspector 的本机测试不能证明公网链路已通。
+从服务器外验证 `https://<实际访问域名>/mcp` 的无凭据请求返回 401，不能返回前端 HTML；再在支持 **Streamable HTTP + 自定义 Bearer 请求头**的 MCP 客户端填写 URL 和外部授权 Key，验证连接、工具发现和允许范围内的一次读取。撤销测试授权后，再验证连接或调用被拒绝；使用两个权限不同的 Key 验证不能交叉访问。固定 Pack 可先使用 `get_pack_info` 检查，再用同一凭证重复调用 `read_memory_pack` 验证授权仍然有效。不要在日志、截图、命令行参数或聊天中暴露真实 Key。使用受控客户端进行真实连接验证；仅用 `/health`、页面展示地址或 Inspector 的本机测试不能证明公网链路已通。
 
 该静态 Key 方案不提供 OAuth；只支持 OAuth 或禁止自定义请求头的客户端未必能连接。MCP Inspector 是可选测试客户端，不是服务器运行依赖。网络入口必须支持上述代理路径及所需方法和头部；如公网受管理网关、VPN 或防火墙保护，应按实际访问策略进行外网测试。
 

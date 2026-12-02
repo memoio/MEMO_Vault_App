@@ -1,0 +1,1458 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MEMO Vault 控制台</title>
+<style>
+:root{
+  --bg:#f4f6f9;--panel:#ffffff;--panel2:#eef2f7;--line:#e1e6ee;--text:#17202e;--muted:#64748b;
+  --brand:#0f63d9;--brand-fill:#1772f6;--brand-hover:#0f5fd6;--brand-soft:#e8f1fe;--ok:#0b7d3e;--ok-soft:#e7f6ee;--warn:#9a5f08;--warn-soft:#fdf4e2;
+  --bad:#cc2f35;--bad-soft:#fdeced;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0e1218;--panel:#161b23;--panel2:#1d2430;--line:#2a3240;--text:#e4e8ef;--muted:#8c96a6;
+  --brand:#5c9dff;--brand-fill:#1772f6;--brand-hover:#0f5fd6;--brand-soft:#14284a;--ok:#34c77b;--ok-soft:#12301f;--warn:#e6a93c;--warn-soft:#33291a;--bad:#f2777b;--bad-soft:#3a1e20;}}
+:root[data-theme="dark"]{
+  --bg:#0e1218;--panel:#161b23;--panel2:#1d2430;--line:#2a3240;--text:#e4e8ef;--muted:#8c96a6;
+  --brand:#5c9dff;--brand-fill:#1772f6;--brand-hover:#0f5fd6;--brand-soft:#14284a;--ok:#34c77b;--ok-soft:#12301f;--warn:#e6a93c;--warn-soft:#33291a;--bad:#f2777b;--bad-soft:#3a1e20;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+button{font:inherit;cursor:pointer}
+a{color:var(--brand)}
+.app{display:flex;min-height:100vh}
+aside{display:flex;flex-direction:column;width:240px;background:var(--panel);border-right:1px solid var(--line);padding:18px 12px;flex-shrink:0;position:sticky;top:0;height:100vh;overflow:auto}
+.logo{font-weight:700;font-size:16px;padding:0 8px 4px}
+.logo small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+nav{margin-top:16px;display:flex;flex-direction:column;gap:2px;flex:1}
+.asidefoot{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+.lockbtn{width:100%;display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--panel);color:var(--text);padding:8px 10px;border-radius:8px}
+.lockbtn:hover{border-color:var(--brand-fill);color:var(--brand)}
+.lockbtn kbd{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--muted);background:var(--panel2);border-radius:4px;padding:1px 5px}
+nav button{text-align:left;border:0;background:none;color:var(--text);padding:8px 10px;border-radius:8px;display:flex;justify-content:space-between;align-items:center}
+nav button:hover{background:var(--panel2)}
+nav button.on{background:var(--brand-soft);color:var(--brand);font-weight:600}
+.cnt{font-size:11px;background:var(--bad);color:#fff;border-radius:10px;padding:0 7px}
+.navsec{font-size:11px;color:var(--muted);padding:12px 10px 4px}
+main{flex:1;min-width:0;padding:20px 28px 60px}
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px;flex-wrap:wrap}
+h1{font-size:20px;margin:0}
+.sub{color:var(--muted);font-size:13px;margin-top:2px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.chip{display:inline-flex;align-items:center;white-space:nowrap;line-height:1.4;font-size:12px;padding:4px 11px;border-radius:14px;border:1px solid var(--line);background:var(--panel);color:var(--muted)}
+.chip.ok{color:var(--ok);background:var(--ok-soft);border-color:transparent}
+.chip.warn{color:var(--warn);background:var(--warn-soft);border-color:transparent}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.grid{display:grid;gap:14px}
+.g4{grid-template-columns:repeat(4,1fr)}.g2{grid-template-columns:1fr 1fr}.g32{grid-template-columns:3fr 2fr}
+.stat{cursor:pointer}.stat b{font-size:26px;display:block}.stat span{color:var(--muted);font-size:12px}
+h3{margin:0 0 10px;font-size:14px}
+.muted{color:var(--muted)}.small{font-size:12px}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--text);padding:6px 12px;border-radius:8px}
+.btn:hover{background:var(--panel2)}
+.btn.pri{background:var(--brand-fill);border-color:var(--brand-fill);color:#fff}
+.btn.pri:hover{background:var(--brand-hover);border-color:var(--brand-hover)}
+.btn.danger{color:var(--bad);border-color:var(--bad)}
+.btn.dangerfill{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn.sm{padding:3px 9px;font-size:12px}
+.btn.link{border:0;background:none;color:var(--brand);padding:0;font-size:12px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:6px;background:var(--panel2);color:var(--muted);margin-right:4px}
+.tag.pref{background:#e6f6f5;color:#0b7a70}.tag.fact{background:#f0edfc;color:#6e56cf}.tag.decision{background:#fff1e6;color:#c2410c}.tag.todo{background:#e9f7ef;color:#15803d}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .tag.pref,:root:not([data-theme="light"]) .tag.fact,:root:not([data-theme="light"]) .tag.decision,:root:not([data-theme="light"]) .tag.todo{background:var(--panel2)}}
+.tag.ok{background:var(--ok-soft);color:var(--ok)}.tag.bad{background:var(--bad-soft);color:var(--bad)}.tag.warn{background:var(--warn-soft);color:var(--warn)}.tag.brand{background:var(--brand-soft);color:var(--brand)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:500}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--panel2)}
+tr.dim td{opacity:.5}
+.mono{font-family:var(--mono);font-size:12px}
+.flow{display:flex;gap:6px;flex-wrap:wrap}
+.onboard{text-align:center;padding:36px 16px}
+.wizard{display:flex;gap:0;margin-bottom:16px}
+.wz{flex:1;text-align:center;padding:8px;border-bottom:3px solid var(--line);color:var(--muted);font-size:13px}
+.wz.on{border-color:var(--brand-fill);color:var(--brand);font-weight:600}.wz.done{border-color:var(--ok);color:var(--ok)}
+.src{border:1px solid var(--line);border-radius:10px;padding:12px;cursor:pointer;background:var(--panel)}
+.src.on{border-color:var(--brand-fill);box-shadow:0 0 0 2px var(--brand-soft)}
+.src.disabled{opacity:.45;cursor:not-allowed}
+.opt{border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer;display:flex;gap:10px;align-items:flex-start;margin-bottom:8px}
+.opt.on{border-color:var(--brand-fill);background:var(--brand-soft)}
+.opt.disabled{opacity:.5;cursor:not-allowed}
+.opt input{margin-top:3px}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:34px;text-align:center;color:var(--muted)}
+.file{border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:12px;background:var(--panel)}
+.file.bad{border-color:var(--line);border-left:3px solid var(--bad)}
+.stages{display:flex;gap:6px;margin-top:10px}
+.stg{flex:1;font-size:12px;text-align:center;padding:5px;border-radius:6px;background:var(--panel2);color:var(--muted)}
+.stg.on{background:var(--brand-soft);color:var(--brand);font-weight:600}.stg.done{background:var(--ok-soft);color:var(--ok)}.stg.bad{background:var(--bad-soft);color:var(--bad);font-weight:600}
+.fmsg{margin:12px 0 4px;color:var(--text);font-weight:600}.fmsg::before{content:"✕";color:var(--bad);margin-right:6px}
+.fsafe{color:var(--ok);font-weight:600}
+.bar{height:6px;background:var(--panel2);border-radius:4px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--brand-fill);width:0;transition:width .3s}
+.cand{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px;cursor:pointer;display:flex;gap:10px}
+.cand.on{border-color:var(--brand-fill)}
+.cand .actions{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.quote{border-left:3px solid var(--brand-fill);background:var(--panel2);padding:8px 12px;border-radius:0 8px 8px 0;margin:8px 0}
+.ns{padding:6px 10px;border-radius:7px;cursor:pointer;font-family:var(--mono);font-size:12px}
+.ns.on{background:var(--brand-soft);color:var(--brand)}
+.drawer{position:fixed;top:0;right:-480px;width:460px;max-width:100%;height:100vh;background:var(--panel);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(15,23,42,.08);transition:right .2s;padding:20px;overflow:auto;z-index:20}
+.drawer.open{right:0}
+.tl{border-left:2px solid var(--line);margin-left:6px;padding-left:14px}
+.tl div{position:relative;margin-bottom:10px}
+.tl div::before{content:"";position:absolute;left:-20px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--brand-fill)}
+.mask{position:fixed;inset:0;background:rgba(15,23,42,.4);display:none;align-items:center;justify-content:center;z-index:30;padding:16px}
+.mask.open{display:flex}
+.modal{background:var(--panel);border-radius:14px;padding:20px;width:460px;max-width:100%;max-height:90vh;overflow:auto}
+label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+input[type=text],input[type=password],select,textarea{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit}
+input.invalid,select.invalid,.checks.invalid{border-color:var(--bad);outline:1px solid var(--bad);border-radius:8px}
+textarea{min-height:70px}
+input[type=text]:focus,input[type=password]:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand-fill);box-shadow:0 0 0 3px var(--brand-soft)}
+input[type=checkbox],input[type=radio]{accent-color:var(--brand-fill)}
+.checks label{display:inline-flex;align-items:center;gap:5px;margin:4px 12px 4px 0;color:var(--text);font-size:13px}
+/* MCP client picker */
+.mtab{padding:8px 16px;font-weight:600}
+.mtab.on{background:var(--brand-fill);border-color:var(--brand-fill);color:#fff}
+.cl-tabs{display:flex;flex-wrap:wrap;gap:4px;background:var(--panel2);border:1px solid var(--line);border-radius:18px;padding:4px;margin:12px 0 22px}
+.cl-tab{flex:1;min-width:max-content;display:flex;align-items:center;justify-content:center;gap:7px;border:0;background:none;color:var(--muted);padding:7px 10px;border-radius:999px;white-space:nowrap}
+.cl-tab svg{width:15px;height:15px;flex-shrink:0}
+.cl-tab:hover{color:var(--text)}
+.cl-tab.on{background:var(--panel);color:var(--text);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.stp{position:relative;display:flex;gap:14px;padding-bottom:22px}
+.stp:last-child{padding-bottom:0}
+.stp:not(:last-child)::before{content:"";position:absolute;left:15px;top:34px;bottom:2px;width:2px;background:var(--line)}
+.stp-n{width:32px;height:32px;border-radius:50%;border:2px solid var(--line);background:var(--panel);color:var(--muted);display:flex;align-items:center;justify-content:center;font-weight:600;flex-shrink:0;z-index:1}
+.stp-n.cur{border-color:var(--brand-fill);color:var(--brand)}
+.stp-b{flex:1;min-width:0}
+.stp-t{font-weight:600;font-size:14px;line-height:32px;margin-top:-6px}
+.stp-d{color:var(--muted);font-size:12px;margin:-4px 0 10px}
+.cb{position:relative}
+.cb pre{padding-right:44px}
+.cb .cbcp{position:absolute;top:8px;right:8px}
+.cb-file{font-size:11px;color:var(--muted);font-family:var(--mono);margin:0 0 6px}
+.see{display:block;gap:20px;align-items:start;margin-top:4px}
+.see h4{margin:0 0 8px;font-size:13px}
+.see ol{margin:0;padding-left:18px;line-height:1.8;color:var(--muted);font-size:13px}
+.vbox{border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}
+.vbox-h{background:var(--panel2);border-bottom:1px solid var(--line);padding:6px 12px;font-family:var(--mono);font-size:11px;color:var(--muted)}
+.vbox-c{padding:12px 14px}
+.vrow{display:flex;justify-content:space-between;gap:12px;border:1px solid var(--line);border-radius:8px;padding:7px 10px;margin-top:8px;font-size:12px}
+.vrow span:first-child{color:var(--muted)}
+.tryit{border:1px solid var(--line);border-radius:10px;background:var(--panel2);padding:10px 14px;margin-top:10px;position:relative}
+.tryit b{display:block;font-size:11px;letter-spacing:.04em;color:var(--muted);margin-bottom:2px}
+.tryit .cbcp{position:absolute;top:8px;right:8px}
+@media(max-width:900px){.see{grid-template-columns:1fr}}
+pre{background:var(--panel2);border-radius:10px;padding:12px;overflow:auto;font-family:var(--mono);font-size:12px;white-space:pre-wrap;margin:0}
+.note{background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 12px;font-size:12px;margin-bottom:12px}
+.info{background:var(--brand-soft);color:var(--brand);border-radius:8px;padding:8px 12px;font-size:12px;margin-bottom:12px}
+.alert{background:var(--bad-soft);color:var(--bad);border-radius:8px;padding:8px 12px;font-size:12px;margin-bottom:12px}
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(80px);background:var(--text);color:var(--bg);padding:9px 16px;border-radius:10px;transition:transform .2s;z-index:40;font-size:13px;display:flex;gap:12px;align-items:center}
+.toast.show{transform:translateX(-50%) translateY(0)}
+.toast button{background:none;border:0;color:var(--brand-soft);text-decoration:underline;padding:0}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.spacer{flex:1}
+.page{display:none}.page.on{display:block}
+.err{color:var(--bad);font-size:12px;margin-top:4px;min-height:16px}
+.nspath{font-family:var(--mono);font-size:12px;background:var(--panel2);padding:6px 9px;border-radius:8px;margin-top:6px}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;font-size:13px}.kv span:nth-child(odd){color:var(--muted)}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.empty{text-align:center;padding:36px 16px 32px;color:var(--muted)}
+.empty .ei{width:52px;height:52px;border-radius:14px;background:var(--brand-soft);color:var(--brand);display:inline-flex;align-items:center;justify-content:center}
+.empty b{display:block;color:var(--text);font-size:14px;margin:12px 0 4px}
+.empty p{font-size:12px;margin:0 auto;max-width:360px;line-height:1.6}
+.empty .ea{display:flex;gap:8px;justify-content:center;margin-top:14px}
+.empty.sm{padding:20px 12px}.empty.sm .ei{width:40px;height:40px;border-radius:11px}
+td.emptycell{border-bottom:0;padding:0}
+.lock{position:fixed;inset:0;z-index:60;background:var(--bg);display:none;align-items:center;justify-content:center;padding:16px;overflow:auto}
+.lock.open{display:flex}
+.lockcard{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:28px;width:420px;max-width:100%}
+.lockcard h2{margin:6px 0 4px;font-size:20px}
+.lockicon{width:44px;height:44px;border-radius:12px;background:var(--brand-soft);color:var(--brand);display:flex;align-items:center;justify-content:center;font-size:22px}
+.lockcard input[type=password],.lockcard input[type=text]{padding:9px 11px}
+.lockcard .btn.pri{width:100%;padding:9px;margin-top:14px}
+.meter{height:5px;border-radius:3px;background:var(--panel2);margin-top:6px;overflow:hidden}.meter i{display:block;height:100%;width:0;transition:width .2s}
+.rkey{font-family:var(--mono);font-size:15px;letter-spacing:.5px;background:var(--panel2);border-radius:10px;padding:14px;text-align:center;word-break:break-all;user-select:all}
+.demo{margin-top:18px;padding-top:12px;border-top:1px dashed var(--line);font-size:12px;color:var(--muted)}
+.steps{display:flex;gap:6px;margin:10px 0 4px}.steps span{flex:1;height:4px;border-radius:2px;background:var(--line)}.steps span.on{background:var(--brand-fill)}
+@media (max-width:900px){
+  .app{flex-direction:column}
+  aside{width:100%;height:auto;position:static;border-right:0;border-bottom:1px solid var(--line);padding:12px 16px}
+  aside{flex-direction:row;align-items:center;gap:12px}.logo{flex-shrink:0}nav{flex-direction:row;overflow-x:auto;margin-top:0}.asidefoot{border-top:0;padding:0;margin:0}.lockbtn kbd{display:none}.navsec{display:none}nav button{white-space:nowrap}
+  main{padding:16px}
+  .g4{grid-template-columns:1fr 1fr}.g2,.g32,.cmp{grid-template-columns:1fr}
+  table{display:block;overflow-x:auto}
+}
+/* ===== V3 对齐新增样式 ===== */
+.tag.stage{background:transparent;border:1px dashed var(--brand);color:var(--brand)}
+body.nodemo .demo-only{display:none!important}
+.demo-card{border-style:dashed}
+.chip.demo{cursor:pointer;margin-top:0;padding:4px 11px;border:1px dashed var(--line);font-size:12px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--ok);vertical-align:1px;flex-shrink:0}
+.dot.w{background:var(--warn)}.dot.bad{background:var(--bad)}
+.guide{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
+.gstep{display:flex;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;align-items:flex-start}
+.gstep.on{border-color:var(--brand-fill);background:var(--brand-soft)}
+.gstep.done{opacity:.72}
+.gn{width:24px;height:24px;border-radius:50%;background:var(--panel2);color:var(--muted);display:inline-flex;align-items:center;justify-content:center;font-size:12px;flex-shrink:0}
+.gstep.on .gn{background:var(--brand-fill);color:#fff}
+.gstep.done .gn{background:var(--ok-soft);color:var(--ok)}
+.stg.warn{background:var(--warn-soft);color:var(--warn);font-weight:600}
+.pitem{display:flex!important;gap:6px;align-items:flex-start;color:var(--text)!important;margin:4px 0!important;font-size:12px!important}
+.pgrp{font-size:12px;font-weight:600;margin:12px 0 4px;color:var(--text)}
+.ck{font-size:13px;padding:3px 0;color:var(--muted)}
+.ck.done{color:var(--ok)}.ck.on{color:var(--brand);font-weight:600}
+tr.detail td{background:var(--panel2)}
+.kbdhint kbd{font-family:var(--mono);font-size:11px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--text)}
+.samp td{font-size:12px}
+.evloc{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:4px;word-break:break-all}
+@media (max-width:900px){.guide{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside>
+  <div class="logo">MEMO Vault<small>Agent 记忆保险箱 · MVP</small></div>
+  <nav id="nav"></nav>
+  <div class="asidefoot">
+    <button class="lockbtn" id="side-lock" title="锁定后回到解锁页，Agent 的调用一律拒绝"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>锁定保险箱<kbd id="lock-kbd">Ctrl+Shift+L</kbd></button>
+  </div>
+</aside>
+<main>
+  <div class="topbar">
+    <div><h1 id="ptitle"></h1><div class="sub" id="psub"></div></div>
+    <div class="chips">
+      <span class="chip ok" id="lock-chip" style="cursor:pointer"></span>
+      <span class="chip">127.0.0.1:8765</span>
+      <span class="chip warn" id="cloud-chip" style="cursor:pointer" data-go="settings"></span>
+      <span class="chip demo" id="demo-chip" title="切换原型中的演示控件（模拟失败、演示密码等）。外部评审或用户测试时建议关闭。"></span>
+    </div>
+  </div>
+  <div id="sys-banner"></div>
+
+  <!-- 总览 -->
+  <section class="page" id="p-home">
+    <div id="home-alert"></div>
+    <div id="home-notice"></div>
+    <div id="home-todo"></div>
+    <div class="grid g4" style="margin-bottom:14px">
+      <div class="card stat" data-go="library"><b id="s-mem">0</b><span>有效记忆</span></div>
+      <div class="card stat" data-go="review"><b id="s-cand">0</b><span>待审核候选（Agent 提交 <i id="s-agentc">0</i>）</span></div>
+      <div class="card stat" data-go="grants"><b id="s-grant">0</b><span>生效授权（即将到期 <i id="s-soon">0</i>）</span></div>
+      <div class="card stat" data-go="audit"><b id="s-deny">0</b><span>近 7 天拒绝访问（共 <i id="s-audit">0</i> 条审计事件）</span></div>
+    </div>
+    <div class="grid g32">
+      <div class="card"><h3>最近访问与导出 <span class="small muted" style="font-weight:400">设置变更等其他事件见访问审计</span></h3><table><tbody id="home-audit"></tbody></table></div>
+      <div class="card"><div class="row" style="margin-bottom:10px"><h3 style="margin:0">Vault 健康</h3><span class="spacer"></span><button class="btn link" data-go="settings">设置与详情</button></div><div id="home-health"></div></div>
+    </div>
+  </section>
+
+  <!-- 导入 -->
+  <section class="page" id="p-import">
+    <div class="wizard" id="wz"></div>
+    <div class="card" id="imp-body" style="margin-bottom:14px"></div>
+    <div class="card"><h3>导入记录 <span class="small muted" style="font-weight:400">点击批次号查看抽取信息</span></h3><table><thead><tr><th>批次</th><th>来源</th><th>命名空间</th><th>内容</th><th>抽取状态</th><th>处理方式</th><th></th></tr></thead><tbody id="batch-rows"></tbody></table></div>
+  </section>
+
+  <!-- 候选审核 -->
+  <section class="page" id="p-review">
+    <div class="row" style="margin-bottom:12px">
+      <span class="muted small">候选需有 Vault 内可定位的证据，并经你确认才会生效。模型推断和 Agent 自报的引用都不算证据。</span>
+      <span class="spacer"></span>
+      <button class="btn" id="btn-manual">+ 人工新增</button>
+      <button class="btn pri" id="btn-batch">批量确认所选</button>
+    </div>
+    <div class="row" style="margin-bottom:10px">
+      <label class="small" style="margin:0;display:inline-flex;gap:5px;align-items:center;color:var(--text)"><input type="checkbox" id="cb-all">全选（仅有证据的候选）</label>
+      <span class="small muted kbdhint">快捷键 <kbd>J</kbd>/<kbd>K</kbd> 切换 · <kbd>Y</kbd> 确认 · <kbd>E</kbd> 修正 · <kbd>N</kbd> 拒绝</span>
+      <span class="spacer"></span>
+      <select id="rv-ev" style="max-width:150px"><option value="">全部证据状态</option><option value="ev">有证据</option><option value="noev">无有效证据</option></select>
+      <select id="rv-src" style="max-width:150px"><option value="">全部来源</option><option value="import">导入抽取</option><option value="agent">Agent 提交</option></select>
+      <select id="rv-kind" style="max-width:130px"><option value="">全部类型</option><option value="pref">偏好</option><option value="fact">项目事实</option><option value="decision">决策</option><option value="todo">待办</option></select>
+    </div>
+    <div class="grid g32">
+      <div id="cand-list"></div>
+      <div class="card" id="evidence"><h3>证据</h3></div>
+    </div>
+  </section>
+
+  <!-- 记忆库 -->
+  <section class="page" id="p-library">
+    <div class="grid" style="grid-template-columns:200px 1fr">
+      <div class="card"><div class="row" style="margin-bottom:10px"><h3 style="margin:0">命名空间</h3><span class="spacer"></span><button class="btn sm" id="lib-new-ns">＋ 新建</button></div><div id="ns-list"></div></div>
+      <div class="card">
+        <div id="lib-focus"></div>
+        <div id="lib-down"></div>
+        <div class="row" style="margin-bottom:10px">
+          <input type="text" id="q" placeholder="检索测试：输入关键词" style="max-width:260px">
+          <select id="f-status" style="max-width:170px"><option value="active">有效</option><option value="all">全部状态</option><option value="expired">已过期</option><option value="superseded">被替代（历史版本）</option><option value="revoked">已撤销</option><option value="deleted">删除标记</option></select>
+        </div>
+        <table><thead><tr><th>类型</th><th>记忆</th><th>命名空间</th><th>对外使用</th><th>状态</th><th>rev</th></tr></thead><tbody id="mem-rows"></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Memory Pack -->
+  <section class="page" id="p-pack">
+    <div class="grid g32">
+      <div class="card">
+        <h3>预览</h3>
+        <div class="row small muted" id="pack-meta" style="margin-bottom:8px"></div>
+        <pre id="pack-pre"></pre>
+        <h3 style="margin-top:14px">逐条调整</h3>
+        <div class="small muted" style="margin-bottom:6px">勾选状态只影响本次导出，不改变记忆本身。“导出时确认”的记忆需手动选入，导出前还会再确认一次。</div>
+        <div id="pack-items"></div>
+      </div>
+      <div class="card">
+        <h3>配置</h3>
+        <label>命名空间</label><div class="checks" id="pack-ns"></div>
+        <label>记忆类型</label>
+        <div class="checks">
+          <label><input type="checkbox" class="pk-kind" value="pref" checked>偏好</label>
+          <label><input type="checkbox" class="pk-kind" value="fact" checked>项目事实</label>
+          <label><input type="checkbox" class="pk-kind" value="decision" checked>决策</label>
+          <label><input type="checkbox" class="pk-kind" value="todo" checked>待办</label>
+        </div>
+        <label>格式</label>
+        <select id="pk-fmt"><option value="md">Markdown Memory Pack</option><option value="json">JSON（vault-memory/1）</option><option value="okf">OKF（Markdown + YAML · 实验性）</option></select>
+        <div class="small muted" id="pk-fmt-hint" style="margin-top:4px"></div>
+        <label>证据引用</label>
+        <select id="pk-ev"><option value="none">不包含</option><option value="id" selected>仅引用 ID（推荐）</option><option value="snippet">最小片段</option><option value="full">完整原话</option></select>
+        <div class="note" id="pk-ev-note" style="margin-top:6px">证据原话可能包含记忆正文以外的信息（如他人姓名、其他项目）。</div>
+        <label>Token 预算</label><select id="pk-tok"><option>2000</option><option selected>4000</option><option>8000</option></select>
+        <div class="small muted" style="margin-top:4px">超出预算时，按 决策 → 偏好 → 项目事实 → 待办、同类型按更新时间由新到旧保留。token 为估算值。</div>
+        <div class="row" style="margin-top:14px"><button class="btn" id="pk-copy">复制</button><button class="btn pri" id="pk-dl">下载</button></div>
+        <p class="small muted">已撤销、删除标记、已过期和“不可外发”的记忆不会进入导出。导出后内容无法收回，每次导出都写入审计。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ADP -->
+  <section class="page" id="p-adp">
+    <div class="note">Beta：仅导出 ADP / ATIF 候选数据并做 schema 校验，不提供训练执行，也不承诺训练效果。无真实工具调用的记录不能导出为训练轨迹。 <span class="tag stage">P1 可降级为读取 + 校验 · 完整页面 P2</span></div>
+    <div class="info">训练授权代表你本人的同意。轨迹中如包含他人信息（同事、客户数据等），你的授权未必能覆盖，请在脱敏预览中确认。</div>
+    <div class="row" style="margin-bottom:10px"><button class="btn sm" id="adp-cs-all">对所选轨迹统一设置训练授权</button><span class="small muted">仍会逐条写入 consent 字段</span></div>
+    <div class="card" style="margin-bottom:14px"><table><thead><tr><th></th><th>轨迹</th><th>来源</th><th>工具调用</th><th>观察结果</th><th>训练授权</th><th>脱敏</th></tr></thead><tbody id="adp-rows"></tbody></table></div>
+    <div class="row"><button class="btn" id="adp-val">Schema 校验</button><button class="btn pri" id="adp-dl" disabled>下载候选 JSONL</button><span class="small muted mono">schema: adp-candidate/1</span></div>
+    <div class="small" id="adp-msg" style="margin-top:8px"></div>
+  </section>
+
+  <!-- 授权 -->
+  <section class="page" id="p-grants">
+    <div class="row" style="margin-bottom:12px"><span class="muted small">授权单位：主体 × 命名空间 × 操作 × 期限 × 用途。Agent 只能读取“允许外发”的记忆。</span><span class="spacer"></span><button class="btn pri" id="btn-grant">+ 新建授权</button></div>
+    <div class="card" style="margin-bottom:14px"><table><thead><tr><th>主体</th><th>命名空间</th><th>操作</th><th>到期</th><th>用途</th><th>状态</th><th></th></tr></thead><tbody id="grant-rows"></tbody></table></div>
+    <div class="grid g2">
+      <div class="card">
+        <div class="row" style="gap:8px;margin-bottom:14px"><button class="btn mtab" data-mt="mcp">MCP 配置</button><button class="btn mtab" data-mt="api">API 调用</button></div>
+        <div id="mt-mcp">
+          <div class="small muted">选择你的 Agent 客户端。三步：添加 MCP Server、确认授权与 token、验证连接。每个主体一份 token，显示时遮罩，不会出现在 URL 中；主体由 token 推导，不接受请求自报身份。</div>
+          <div class="row" style="margin-top:12px;gap:8px"><label style="margin:0">主体</label><select id="mcp-sub" style="max-width:280px"></select></div>
+          <div class="cl-tabs" id="cl-tabs"></div>
+          <div id="cl-body"></div>
+        </div>
+        <div id="mt-api" style="display:none">
+          <div class="small muted">不经 MCP，直接用 HTTP 调用 Gateway 取回上下文。授权规则与 MCP 完全一致：按主体、命名空间、操作和期限校验，未授权一律拒绝。</div>
+          <label>选择授权</label><select id="api-grant"></select>
+          <div id="api-warn" class="small" style="display:none;margin-top:8px;color:var(--warn)"></div>
+          <pre id="api-cfg" style="margin-top:12px"></pre>
+          <button class="btn" id="api-cp" style="width:100%;margin-top:12px;font-weight:600">复制模板</button>
+          <div class="small muted" style="margin-top:12px">模板中的 &lt;YOUR_TOKEN&gt; 必须替换为该主体的 token。请把含 token 的命令保存在本机私密位置，不要提交到代码仓库。</div>
+        </div>
+      </div>
+      <div class="card" style="align-self:start;position:sticky;top:16px"><h3>连接测试 <span class="small muted" style="font-weight:400">模拟 Agent 用该主体的 token 发起调用</span></h3>
+        <label>主体（由 token 推导）</label><select id="sim-sub"></select>
+        <label>工具</label><select id="sim-tool"><option>search_memory</option><option>get_memory</option><option>get_evidence</option><option>build_context</option><option>list_namespaces</option><option>propose_memory</option><option>export_context_pack</option><option value="delete_memory">delete_memory（不对 Agent 开放）</option></select>
+        <label>命名空间</label><select id="sim-ns"></select>
+        <div id="sim-mem-w" style="display:none"><label>记忆 ID</label><select id="sim-mem"></select></div>
+        <div class="row" style="margin-top:12px"><button class="btn pri" id="sim-go">发起调用</button></div>
+        <pre id="sim-out" style="margin-top:10px;display:none"></pre>
+        <div class="small muted" id="sim-note" style="margin-top:6px;display:none"></div>
+        <div class="small muted" style="margin-top:8px">Vault 锁定或记忆底座不可用时，所有调用一律返回 access denied。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 审计 -->
+  <section class="page" id="p-audit">
+    <div class="info">Audit Reference 为本地结构化审计，<b>未上链</b>。事件按 hash 链串联（每条包含上一条的 hash），任一条被改动都可发现；后续可由 MEMO Proof 定期锚定 Merkle root。审计只记录记忆 ID 和 hash，不存正文。</div>
+    <div class="row" style="margin-bottom:10px">
+      <select id="au-sub" style="max-width:200px"></select>
+      <select id="au-act" style="max-width:190px"></select>
+      <select id="au-dec" style="max-width:140px"><option value="">全部决策</option><option value="allow">allow · 允许</option><option value="deny">deny · 拒绝</option></select>
+      <span class="spacer"></span><span class="mono small" id="root"></span>
+      <button class="btn pri" id="au-exp">导出 Audit Reference</button>
+    </div>
+    <div class="card"><div class="small muted" style="margin-bottom:6px">点击任一行查看 event hash、prev hash、request hash 和 response hash。</div><table><thead><tr><th>时间</th><th>主体</th><th>操作</th><th>命名空间</th><th>资源</th><th>决策</th><th>原因</th><th>处置</th></tr></thead><tbody id="audit-rows"></tbody></table></div>
+  </section>
+
+  <!-- 设置 -->
+  <section class="page" id="p-settings">
+    <div class="grid g2">
+      <div class="card"><h3>存储与备份</h3>
+        <label style="margin-top:0">Vault 路径</label>
+        <div class="row"><span class="nspath" style="margin:0;flex:1">~/MEMO-Vault/</span><button class="btn sm" id="set-move">迁移 Vault…</button></div>
+        <p class="small muted">路径不在此处直接修改。迁移会把全部数据复制到新位置，并在新位置重建索引（索引为派生物）。</p>
+        <div class="kv" style="margin:8px 0 10px"><span>最近备份</span><span id="set-lastbk"></span></div>
+        <div class="row"><button class="btn" id="set-backup">立即备份</button><button class="btn" id="set-restore">从备份恢复…</button></div>
+      </div>
+      <div class="card"><h3>记忆底座</h3>
+        <div class="kv" id="set-everos"></div>
+        <div class="row" style="margin-top:12px"><button class="btn" id="set-reindex">重建索引</button><span class="small muted">MVP 固定使用 EverOS，不提供切换后端。</span></div>
+      </div>
+      <div class="card"><h3>隐私与模型</h3>
+        <div class="checks"><label><input type="checkbox" id="set-cloud">允许使用云端抽取 / embedding</label></div>
+        <div class="small muted" style="margin:-2px 0 8px 22px">默认关闭。开启后只是在导入时出现“云端抽取”选项，每批仍需单独确认，不提供“不再提示”。</div>
+        <div class="checks">
+          <label><input type="checkbox" id="set-script" checked>导入 HTML / Markdown 时禁止执行脚本</label>
+          <label><input type="checkbox" id="set-redact" checked>自动脱敏：API key、token、密码、手机号、邮箱、内网地址</label>
+        </div>
+        <div class="small muted" style="margin-left:22px">关闭这两项需要二次确认，MVP 建议始终开启。</div>
+      </div>
+      <div class="card"><h3>锁定</h3>
+        <div class="kv"><span>锁定方式</span><span id="set-lockmode"></span></div>
+        <label>自动锁定</label>
+        <select id="set-idle" style="max-width:200px"><option value="5">空闲 5 分钟</option><option value="15" selected>空闲 15 分钟（默认）</option><option value="30">空闲 30 分钟</option></select>
+        <div class="small muted" style="margin-top:4px">到期前 60 秒会提醒，可选择保持解锁。锁定后 Agent 的所有调用一律拒绝。</div>
+        <div class="small muted" style="margin-top:4px">电脑休眠、拔出存储设备时立即锁定 <span class="tag stage">P2</span></div>
+        <div class="row" style="margin-top:10px"><button class="btn sm" id="set-lock">立即锁定</button></div>
+      </div>
+      <div class="card"><h3>导入限制 <span class="tag">当前配置</span></h3>
+        <div class="kv" id="set-limits"></div>
+        <p class="small muted">默认值由 P0 压测与安全测试确定，实施时从配置读取。</p>
+      </div>
+      <div class="card demo-only demo-card"><h3>演示控制 <span class="tag stage">仅原型</span></h3>
+        <div class="checks"><label><input type="checkbox" id="dm-everos">模拟 EverOS 不可用</label></div>
+        <label>锁定措辞（等待 P0 加密结论）</label>
+        <select id="dm-lockmode"><option value="encrypted">加密锁定：数据加密存储</option><option value="app">应用锁定：仅阻断访问，磁盘文件未加密</option></select>
+        <label>模拟锁定原因</label>
+        <div class="row"><button class="btn sm" data-lr="sleep">电脑休眠</button><button class="btn sm" data-lr="device">拔出存储设备</button><button class="btn sm" data-lr="encdir">加密目录不可用</button><button class="btn sm" data-lr="integrity">完整性校验失败</button></div>
+        <p class="small muted">演示日期固定为 2026-10-14；实施时日期、数量、服务商与 token 均来自真实状态。</p>
+      </div>
+    </div>
+  </section>
+</main>
+</div>
+
+<div class="drawer" id="drawer"></div>
+<div class="mask" id="mask"><div class="modal" id="modal"></div></div>
+<div class="mask" id="mask2" style="z-index:35"><div class="modal" id="modal2"></div></div>
+<div class="lock" id="lock"><div class="lockcard" id="lockcard"></div></div>
+<div class="toast" id="toast"><span id="toast-t"></span><button id="toast-a" style="display:none"></button></div>
+
+<script>
+/* ================= 基础配置 ================= */
+const TODAY='2026-10-14';
+const CFG={maxFile:'200 MB',maxUnzip:'1 GB',maxFiles:'5,000 个',everos:'EverOS v0.4.2 · commit a1b2c3d（示例）',llm:'qwen2.5-7b-instruct（本地 · 示例）',emb:'bge-m3（本地 · 示例）',tpl:'extract-v3（示例）'};
+const SYS={everos:'ok',lockMode:'encrypted',lastBackup:'2026-10-13 09:00',idxErr:null};
+let DEMO=true;try{const v=localStorage.getItem('mv-demo');if(v!==null)DEMO=v==='1'}catch(e){}
+const PAGES=[
+ {id:'home',name:'总览',sub:'Vault 状态与下一步',sec:'概览'},
+ {id:'import',name:'导入',sub:'读取主流大模型对话与 Agent 交互记录',sec:'输入'},
+ {id:'review',name:'候选审核',sub:'有证据、经你确认后才进入有效记忆'},
+ {id:'library',name:'记忆库',sub:'命名空间、版本历史、对外使用、撤销与删除',sec:'存储'},
+ {id:'pack',name:'Memory Pack',sub:'导出给新的大模型 / Agent 使用',sec:'输出'},
+ {id:'adp',name:'ADP 导出 Beta',sub:'真实 Agent 轨迹 → ADP / ATIF 候选数据'},
+ {id:'grants',name:'授权与 MCP',sub:'Gateway 按授权读取 Vault',sec:'访问'},
+ {id:'audit',name:'访问审计',sub:'访问记录、处置与 Audit Reference'},
+ {id:'settings',name:'设置',sub:'存储、隐私、锁定与记忆底座',sec:'系统'}
+];
+const KIND={pref:'偏好',fact:'项目事实',decision:'决策',todo:'待办'};
+const KIND_PRI=['decision','pref','fact','todo'];
+const EXT={allow:'允许外发',ask:'导出时确认',deny:'不可外发'};
+const EXT_DESC={allow:'Memory Pack 默认包含；已获授权的 Agent 可以读取。',ask:'Memory Pack 需你每次手动选入并确认；Agent 读取不到。',deny:'任何出口都不会包含。'};
+const EVK={human_verified:'人工核对 · 有来源',human_authored:'人工新增 · 无来源',human_modified:'人工修改 · 有来源'};
+const WHY={'user action':'用户操作','grant matched':'授权匹配','grant expired':'授权已过期','grant revoked':'授权已吊销','namespace not granted':'命名空间未授权','action not granted':'操作未授权','unknown subject':'未知主体','not allowed for agent':'该操作不对 Agent 开放','vault locked':'Vault 已锁定','everos unavailable':'记忆底座不可用','external_use=ask':'记忆为“导出时确认”，Agent 不可读','external_use=deny':'记忆不可外发','memory not active':'记忆已失效','export limit exceeded':'超出单次导出上限（50 条 / 8k tokens）','wrong password':'密码错误','wrong recovery key':'恢复密钥错误','auto':'自动','user confirmed':'用户确认','device key':'设备密钥','duplicate file hash':'文件 hash 重复，已跳过','extraction failed':'抽取失败，原文已保存','本地处理':'本地处理'};
+const S={
+ nsReg:[{name:'personal',desc:'个人偏好'},{name:'research/memo-vault',desc:'MEMO Vault 项目调研'},{name:'research/project-a',desc:'演示项目'}],
+ page:'home',imp:{step:0,src:null,file:null,stage:-1,fail:null,ns:'research/project-a',extract:'now',method:'local',prog:0,batch:null,result:null},
+ cloudAllowed:false,selCand:null,ns:'全部',libFocus:null,stats:{ok:0,no:0},notices:[],auOpen:new Set(),
+ tokens:{'agent:dev-assistant':'mv_7Qk2Lr9Xc0Pz3f9a','agent:old-bot':'mv_Lm8xT4bWq2Ns81c0'},
+ cands:[
+  {id:'c_101',kind:'decision',text:'MEMO Vault MVP 先实现本地记忆保险箱、Memory Pack 导出和 Gateway / MCP 授权读取。',ns:'research/project-a',src:'ChatGPT · c_001 / msg_013',quote:'目前只考虑做一个小的MVP版本，先把本地保险箱和导出跑通。',evid:'ev_0131',loc:'字符 0–29',origin:'import'},
+  {id:'c_102',kind:'pref',text:'用户偏好本地存储，不默认上传云端。',ns:'research/project-a',src:'Claude · c_004 / msg_006',quote:'我不希望默认把这些记录传到云上，先放本地。',evid:'ev_0406',loc:'字符 0–21',origin:'import'},
+  {id:'c_103',kind:'todo',text:'project-a 的中文检索效果需要单独验证，必要时先用 FTS 加标签。',ns:'research/project-a',src:'Cursor · t_002 / step_4',quote:'中文检索效果要单独验证，必要时先用 FTS 加标签。',evid:'ev_t024',loc:'字符 0–24',origin:'import'},
+  {id:'c_104',kind:'todo',text:'下一步验证中文检索效果。',ns:'research/project-a',src:'Claude · c_004 / msg_011',quote:'下一步先验证一下中文检索效果。',evid:'ev_0411',loc:'字符 0–14',origin:'import',evBroken:true},
+  {id:'c_105',kind:'pref',text:'用户喜欢深色主题。',ns:'personal',src:'模型推断 · 无直接原话',quote:null,evid:null,origin:'agent',from:'agent:dev-assistant'},
+  {id:'c_106',kind:'fact',text:'团队每周五做版本评审。',ns:'research/project-a',src:'agent:dev-assistant · propose_memory',quote:null,evid:null,claimed:'我们每周五做版本评审。',origin:'agent',from:'agent:dev-assistant'}
+ ],
+ mems:[
+  {id:'m_001',kind:'fact',text:'MEMO Agent State Layer 由 Vault、Agent Gateway、Proof 三部分组成。',ns:'research/memo-vault',status:'confirmed',rev:1,src:'Markdown · 简介.md / §1',quote:'MEMO Vault / MEMO Agent Gateway / MEMO Proof',evid:'ev_s001',loc:'字符 0–44',evKind:'human_verified',ext:'ask',exp:'',tc:false,idx:'ok',prev:[],hist:['candidate_created','confirmed · human_verified']},
+  {id:'m_002',kind:'decision',text:'支付不等于授权，x402 不进入 MVP。',ns:'research/memo-vault',status:'confirmed',rev:2,src:'Claude · c_002 / msg_020',quote:'x402 先不做，支付不等于授权。',evid:'ev_0220',loc:'字符 0–15',evKind:'human_verified',ext:'allow',exp:'',tc:false,idx:'ok',prev:[{rev:1,text:'x402 不进入 MVP。'}],hist:['candidate_created','confirmed · human_verified','revised r2（r1 被替代）· 修订说明：补充理由']},
+  {id:'m_003',kind:'pref',text:'内部代号仅团队可见，不对外。',ns:'personal',status:'confirmed',rev:1,src:'人工新增',quote:null,evid:null,evKind:'human_authored',ext:'deny',exp:'',tc:false,idx:'ok',prev:[],hist:['confirmed · human_authored']},
+  {id:'m_004',kind:'todo',text:'10 月 10 日前整理竞品 MemoryLake 的功能清单。',ns:'research/memo-vault',status:'confirmed',rev:1,src:'Claude · c_003 / msg_002',quote:'10 号前把 MemoryLake 的功能列一下。',evid:'ev_0302',loc:'字符 0–20',evKind:'human_verified',ext:'ask',exp:'2026-10-10',tc:false,idx:'ok',prev:[],hist:['candidate_created','confirmed · human_verified']},
+  {id:'m_005',kind:'fact',text:'project-a 评估报告需包含成本与风险两节。',ns:'research/project-a',status:'confirmed',rev:1,src:'ChatGPT · c_001 / msg_021',quote:'报告里成本和风险要各写一节。',evid:'ev_0121',loc:'字符 0–14',evKind:'human_verified',ext:'allow',exp:'',tc:false,idx:'ok',prev:[],hist:['candidate_created','confirmed · human_verified']}
+ ],
+ grants:[
+  {sub:'agent:dev-assistant',ns:'research/project-a',acts:['search_memory','get_memory','get_evidence','build_context','propose_memory'],exp:'2026-10-15',purpose:'生成项目评估报告',st:'active'},
+  {sub:'agent:old-bot',ns:'personal',acts:['search_memory'],exp:'2026-10-01',purpose:'旧测试',st:'expired'}
+ ],
+ batches:[
+  {id:'b_001',src:'Claude 导出',ns:'research/memo-vault',desc:'4 个会话 / 86 条消息',ex:'done',method:'本地处理',fh:'sha256:9c1e…a47b',meta:{everos:CFG.everos,llm:CFG.llm,emb:CFG.emb,tpl:CFG.tpl,at:'10-12 15:20'}},
+  {id:'b_002',src:'通用文件',ns:'personal',desc:'1 个文件 / 12 段',ex:'none',method:'—',fh:'sha256:31d0…77e2'},
+  {id:'b_003',src:'通用文件',ns:'research/project-a',desc:'2 个文件 / 30 段',ex:'failed',method:'本地处理',fh:'sha256:e5a9…0c13',err:'本地 embedding 模型未下载（示例）'}
+ ],
+ traces:[
+  {id:'t_001',name:'修复导入去重 bug',src:'Cursor',tools:4,obs:true,outcome:true,consent:false,redact:3},
+  {id:'t_002',name:'中文检索评测脚本',src:'Cursor',tools:6,obs:true,outcome:true,consent:true,redact:1},
+  {id:'t_003',name:'导出脚本调试（中断）',src:'Cursor',tools:2,obs:true,outcome:false,consent:true,redact:0},
+  {id:'c_004',name:'产品范围讨论',src:'Claude 对话',tools:0,obs:false,outcome:false,consent:false,redact:0}
+ ],
+ adpSel:new Set(),
+ audit:[
+  {t:'10-13 16:05',sub:'user:console',act:'export_memory_pack',ns:'research/memo-vault',res:'m_002',dec:'allow',why:'user action'},
+  {t:'10-13 17:40',sub:'agent:old-bot',act:'search_memory',ns:'personal',res:'—',dec:'deny',why:'grant expired',req:'4be1a0c2'},
+  {t:'10-13 17:41',sub:'agent:dev-assistant',act:'search_memory',ns:'personal',res:'—',dec:'deny',why:'namespace not granted',req:'91f3d7aa'},
+  {t:'10-13 17:42',sub:'agent:dev-assistant',act:'search_memory',ns:'research/memo-vault',res:'—',dec:'deny',why:'namespace not granted',req:'0d2c5e19'},
+  {t:'10-13 17:43',sub:'agent:dev-assistant',act:'search_memory',ns:'research/project-a',res:'m_005',dec:'allow',why:'grant matched',req:'7a6b2f03',resh:'c3e81d5f'},
+  {t:'10-13 18:20',sub:'agent:dev-assistant',act:'search_memory',ns:'research/project-a',res:'—',dec:'deny',why:'vault locked',req:'5f0e9b44'}
+ ]
+};
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const SV=d=>`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICONS={
+ inbox:SV('<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>'),
+ check:SV('<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>'),
+ quote:SV('<path d="M4 6h16M4 12h10M4 18h7"/>'),
+ db:SV('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>'),
+ search:SV('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'),
+ key:SV('<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M16 7l3 3M14 9l2 2"/>'),
+ route:SV('<circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h8a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h8"/>'),
+ list:SV('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>'),
+ pack:SV('<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>')};
+function emptyHTML(icon,title,desc,actions,sm){return `<div class="empty${sm?' sm':''}"><span class="ei">${ICONS[icon]}</span><b>${title}</b>${desc?`<p>${desc}</p>`:''}${actions?`<div class="ea">${actions}</div>`:''}</div>`}
+const emptyRow=(cols,...a)=>`<tr><td colspan="${cols}" class="emptycell">${emptyHTML(...a)}</td></tr>`;
+const hash=s=>{let h=2166136261;for(const c of String(s))h=Math.imul(h^c.charCodeAt(0),16777619);return ('00000000'+(h>>>0).toString(16)).slice(-8)};
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const stg=t=>`<span class="tag stage">${t}</span>`;
+const dot=(ok,warn)=>`<i class="dot ${warn?'w':ok?'':'bad'}"></i>`;
+const mask=t=>t.slice(0,3)+'••••••••••••'+t.slice(-4);
+const genToken=()=>'mv_'+Array.from({length:16},()=>'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'[Math.floor(Math.random()*56)]).join('');
+const addDays=(d,n)=>{const x=new Date(d+'T00:00:00');x.setDate(x.getDate()+n);const p=k=>String(k).padStart(2,'0');return `${x.getFullYear()}-${p(x.getMonth()+1)}-${p(x.getDate())}`};
+function toast(m,act,fn,ms){const t=$('#toast');$('#toast-t').textContent=m;const a=$('#toast-a');
+  if(act){a.style.display='';a.textContent=act;a.onclick=()=>{t.classList.remove('show');fn()}}else a.style.display='none';
+  t.classList.add('show');clearTimeout(t._);t._=setTimeout(()=>t.classList.remove('show'),ms||(act?5000:2400))}
+function now(){const d=new Date();const p=n=>String(n).padStart(2,'0');return `${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`}
+function log(sub,act,ns,res,dec,why,x){S.audit.push({t:now(),sub,act,ns,res,dec,why,...(x||{})});}
+function chain(){let prev='00000000';return S.audit.map(a=>{const h=hash(prev+a.t+a.sub+a.act+a.ns+a.res+a.dec+a.why+(a.req||'')+(a.resh||''));const r={...a,h,prev};prev=h;return r})}
+function whyZh(w){const [k,...rest]=String(w).split(' · ');let z=WHY[k];if(!z&&k.startsWith('security check'))z='安全检查未通过：'+k.split(': ')[1];return (z||k)+(rest.length?' · '+rest.join(' · '):'')}
+function allNs(){return S.nsReg.map(n=>n.name).sort()}
+const daysLeft=d=>Math.round((new Date(d)-new Date(TODAY))/864e5);
+const memExpired=m=>m.exp&&m.exp<TODAY;
+const visible=m=>m.status==='confirmed'&&!memExpired(m);
+const agentable=m=>visible(m)&&m.ext==='allow';
+const hasEv=c=>!!c.evid&&!c.evBroken;
+const encShort=()=>SYS.lockMode==='encrypted'?'加密锁定':'应用锁定';
+const encDesc=()=>SYS.lockMode==='encrypted'?'数据加密存储，锁定后磁盘上的记忆数据不可读':'应用锁定：锁定后控制台与 Agent 访问被阻断，但磁盘上的文件未加密';
+function extOptions(sel){return Object.keys(EXT).sort((a,b)=>['ask','allow','deny'].indexOf(a)-['ask','allow','deny'].indexOf(b)).map(k=>`<option value="${k}" ${k===sel?'selected':''}>${EXT[k]}${k==='ask'?'（默认）':''}</option>`).join('')}
+function bindExtDesc(sel,out){const s=$(sel),o=$(out);if(!s||!o)return;const u=()=>o.textContent=EXT_DESC[s.value];s.addEventListener('change',u);u()}
+function ratio(a,b){a=String(a);b=String(b);if(a===b)return 0;const m=a.length,n=b.length;if(!m||!n)return 1;let p=Array.from({length:n+1},(_,i)=>i);for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[n]/Math.max(m,n)}
+function idxLater(id){setTimeout(()=>{const m=S.mems.find(x=>x.id===id);if(!m||m.idx!=='pending')return;if(SYS.everos==='down'){idxLater(id);return}m.idx='ok';render()},4000)}
+function notify(type,text,go){S.notices.unshift({id:String(Date.now())+Math.floor(Math.random()*999),type,text,go});if(S.page==='home')renderHome()}
+const NEW='__new_ns__';
+function nsOptions(sel){return allNs().map(n=>`<option ${n===sel?'selected':''}>${n}</option>`).join('')+`<option value="${NEW}">＋ 新建命名空间…</option>`}
+const NS_RE=/^[a-z0-9][a-z0-9-]{0,31}(\/[a-z0-9][a-z0-9-]{0,31}){0,2}$/;
+function nsError(v){if(!v)return '请输入名称';if(!NS_RE.test(v))return '仅支持小写字母、数字、连字符，用 / 分层，最多 3 层，每层 ≤32 字符';if(allNs().includes(v))return '该命名空间已存在，可直接选择';return ''}
+function newNsModal(onDone,onCancel){
+  const parents=[...new Set(allNs().flatMap(n=>{const p=n.split('/');return p.slice(0,-1).map((_,i)=>p.slice(0,i+1).join('/'))}))];
+  $('#modal2').innerHTML=`<h3>新建命名空间</h3>
+  <p class="small muted">命名空间用于按项目、Agent 或用途隔离记忆；授权和导出都以它为单位。</p>
+  <label>上级（可选）</label><select id="nn-p"><option value="">（无，顶层）</option>${parents.map(x=>`<option>${x}</option>`).join('')}</select>
+  <label>名称</label><input type="text" id="nn-n" placeholder="如 project-b">
+  <div class="nspath" id="nn-path">完整路径：—</div><div class="err" id="nn-err"></div>
+  <label>描述（可选）</label><input type="text" id="nn-d" placeholder="例如：B 项目的需求与决策">
+  <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn" id="nn-x">取消</button><button class="btn pri" id="nn-ok" disabled>创建</button></div>`;
+  $('#mask2').classList.add('open');
+  const full=()=>{const n=$('#nn-n').value.trim().toLowerCase(),p=$('#nn-p').value;return n?(p?p+'/':'')+n:''};
+  const upd=()=>{const f=full();$('#nn-path').textContent='完整路径：'+(f||'—');const e=f?nsError(f):'';$('#nn-err').textContent=e;$('#nn-ok').disabled=!f||!!e};
+  $('#nn-n').oninput=upd;$('#nn-p').onchange=upd;setTimeout(()=>$('#nn-n').focus(),0);
+  const close=()=>$('#mask2').classList.remove('open');
+  $('#nn-x').onclick=()=>{close();onCancel&&onCancel()};
+  $('#nn-ok').onclick=()=>{const f=full();if(nsError(f))return;S.nsReg.push({name:f,desc:$('#nn-d').value.trim()});
+    log('user:console','create_namespace',f,'—','allow','user action');close();toast('已创建命名空间 '+f);onDone&&onDone(f)};
+}
+document.addEventListener('focusin',e=>{if(e.target.tagName==='SELECT')e.target.dataset.prev=e.target.value});
+document.addEventListener('change',e=>{const el=e.target;if(el.tagName!=='SELECT')return;
+  if(el.value!==NEW){el.dataset.prev=el.value;return}
+  const prev=el.dataset.prev&&el.dataset.prev!==NEW?el.dataset.prev:el.options[0].value;
+  newNsModal(f=>{const keepData=el.dataset.nsmode;el.innerHTML=keepData==='grant'?grantNsOptions(f):nsOptions(f);el.value=f;el.dataset.prev=f;el.dispatchEvent(new Event('input'))},()=>{el.value=prev});
+});
+
+/* ================= 全局：导航 / 状态条 / 演示开关 ================= */
+function renderNav(){
+  const pend=S.cands.length;
+  $('#nav').innerHTML=PAGES.map(p=>(p.sec?`<div class="navsec">${p.sec}</div>`:'')+
+   `<button data-go="${p.id}" class="${S.page===p.id?'on':''}">${p.name}${p.id==='review'&&pend?`<span class="cnt">${pend}</span>`:''}</button>`).join('');
+  const ch=$('#cloud-chip');ch.textContent=S.cloudAllowed?'云端调用：允许（逐批确认）':'云端调用：关闭';ch.title='在设置中调整';
+  const lc=$('#lock-chip');lc.textContent=`● 已解锁 · ${encShort()} · 点击锁定`;lc.title=`${encDesc()}。点击立即锁定（也可用左下角按钮或 Ctrl/⌘+Shift+L）；空闲超时也会自动锁定。`;
+  $('#demo-chip').textContent='演示控件：'+(DEMO?'开':'关');
+  document.body.classList.toggle('nodemo',!DEMO);
+  renderBanner();
+}
+function renderBanner(){$('#sys-banner').innerHTML=SYS.everos==='down'?`<div class="alert row"><span><b>记忆底座 EverOS 暂不可用</b>（EVEROS_UNAVAILABLE）。抽取、检索、新确认记忆的索引与 Agent 读取已暂停；原文导入归档、候选查看和审计不受影响。</span><span class="spacer"></span><button class="btn sm" id="bn-retry">重试连接</button></div>`:'';
+  const r=$('#bn-retry');if(r)r.onclick=()=>toast(DEMO?'仍无法连接（演示：在 设置 › 演示控制 中恢复）':'仍无法连接，请检查 EverOS 服务')}
+$('#demo-chip').onclick=()=>{DEMO=!DEMO;try{localStorage.setItem('mv-demo',DEMO?'1':'0')}catch(e){}renderNav();renderLock();toast(DEMO?'已显示演示控件':'已隐藏演示控件，适合外部评审或用户测试')};
+function go(id){S.page=id;S.libFocus=null;const p=PAGES.find(x=>x.id===id);$('#ptitle').textContent=p.name;$('#psub').textContent=p.sub;
+  $$('.page').forEach(e=>e.classList.toggle('on',e.id==='p-'+id));closeDrawer();render();window.scrollTo(0,0)}
+document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g){e.preventDefault();if($('#mask').classList.contains('open'))closeModal(true);go(g.dataset.go)}});
+
+/* ================= 总览 ================= */
+function renderHome(){
+  $('#s-mem').textContent=S.mems.filter(visible).length;$('#s-cand').textContent=S.cands.length;$('#s-agentc').textContent=S.cands.filter(c=>c.origin==='agent').length;
+  const act=S.grants.filter(g=>grantState(g)==='active');$('#s-grant').textContent=act.length;$('#s-soon').textContent=act.filter(g=>daysLeft(g.exp)<=2).length;
+  $('#s-audit').textContent=S.audit.length;$('#s-deny').textContent=S.audit.filter(a=>a.dec==='deny'&&a.sub.startsWith('agent:')).length;
+  const denyBy={};S.audit.filter(a=>a.dec==='deny'&&a.sub.startsWith('agent:')&&a.why!=='vault locked').forEach(a=>denyBy[a.sub]=(denyBy[a.sub]||0)+1);
+  const hot=Object.entries(denyBy).filter(([,n])=>n>=2);
+  $('#home-alert').innerHTML=hot.map(([s,n])=>`<div class="alert row"><span><b class="mono">${s}</b> 近期被拒绝 ${n} 次，可能在尝试访问授权范围外的数据。</span><span class="spacer"></span><button class="btn sm" data-aufilter="${s}">查看审计</button></div>`).join('');
+  $$('[data-aufilter]').forEach(b=>b.onclick=e=>{e.stopPropagation();go('audit');$('#au-sub').value=b.dataset.aufilter;renderAudit()});
+  $('#home-notice').innerHTML=S.notices.map(n=>`<div class="${n.type==='bad'?'alert':'info'} row"><span>${n.text}</span><span class="spacer"></span>${n.go?`<button class="btn sm" data-go="${n.go}">查看</button>`:''}<button class="btn sm" data-dn="${n.id}">知道了</button></div>`).join('');
+  $$('[data-dn]').forEach(b=>b.onclick=()=>{S.notices=S.notices.filter(n=>n.id!==b.dataset.dn);renderHome()});
+  // 首次使用：3 步进度，全部完成后收起
+  const g=[{n:'导入记录',d:'上传从 AI 工具导出的聊天记录，原文先入库',done:S.batches.length>0,go:'import',b:'去导入'},
+    {n:'审核候选',d:'查看证据后确认，确认后才进入记忆库',done:S.mems.length>0,go:'review',b:'去审核'},
+    {n:'导出或授权',d:'生成 Memory Pack，或授权 Agent 经 MCP 读取',done:S.audit.some(a=>a.act==='export_memory_pack'||a.act==='create_grant'),go:'pack',b:'去导出'}];
+  const cur=g.findIndex(x=>!x.done);
+  $('#home-todo').innerHTML=cur<0?'':`<div class="card" style="margin-bottom:14px"><div class="row"><h3 style="margin:0">开始使用 MEMO Vault</h3><span class="small muted">完成 3 步，把旧对话变成可控的记忆</span></div>
+    <div class="guide">${g.map((x,i)=>`<div class="gstep ${x.done?'done':i===cur?'on':''}"><span class="gn">${x.done?'✓':i+1}</span><div><b>${x.n}</b><div class="small muted">${x.d}</div></div></div>`).join('')}</div>
+    <div class="row" style="margin-top:10px"><span class="small muted">P1 支持通用文件和一种真实平台的导出记录。</span><span class="spacer"></span><button class="btn pri" data-go="${g[cur].go}">${g[cur].b}</button></div></div>`;
+  const rel=S.audit.filter(a=>a.sub.startsWith('agent:')||a.act.startsWith('export_'));
+  const merged=[];rel.forEach(a=>{const l=merged[merged.length-1];if(l&&l.sub===a.sub&&l.act===a.act&&l.dec===a.dec&&l.ns===a.ns){l.n++;l.t=a.t}else merged.push({...a,n:1})});
+  $('#home-audit').innerHTML=merged.length?merged.slice(-5).reverse().map(a=>`<tr><td class="small muted">${a.t}</td><td class="mono">${a.sub}</td><td>${a.act}${a.n>1?` <span class="tag">× ${a.n}</span>`:''}</td><td class="mono small">${a.ns}</td><td><span class="tag ${a.dec==='allow'?'ok':'bad'}" title="${esc(whyZh(a.why))}">${a.dec}</span></td></tr>`).join(''):emptyRow(5,'list','暂无访问或导出记录','Agent 经授权读取记忆、或你导出 Memory Pack 后，记录会出现在这里。','',true);
+  const pend=S.mems.filter(m=>m.idx==='pending'&&m.status==='confirmed').length,down=SYS.everos==='down';
+  $('#home-health').innerHTML=`<div class="kv">
+    <span>保险箱</span><span>${dot(true)}已解锁 · ${encShort()} ${stg('措辞待 P0')}</span>
+    <span>Vault 路径</span><span class="mono">~/MEMO-Vault/</span>
+    <span>记忆底座</span><span>${dot(!down)}EverOS ${down?'<b style="color:var(--bad)">不可用</b>':'服务正常'}</span>
+    <span>正式存储</span><span>${dot(!down)}${down?'暂不可读':'可读 · '+S.mems.filter(m=>m.status==='confirmed').length+' 条 Markdown 记忆'}</span>
+    <span>索引</span><span>${dot(!down,!down&&pend)}${down?'暂停':pend?pend+' 条待索引':'已同步'} · ${SYS.idxErr?'最近错误：'+SYS.idxErr:'最近无错误'}</span>
+    <span>本地模型</span><span>${dot(true)}可用 · ${CFG.llm}</span>
+    <span>最近备份</span><span>${SYS.lastBackup}</span>
+  </div>`;
+}
+
+/* ================= 导入 ================= */
+const SRCS=[{id:'generic',n:'通用文件',d:'Markdown / JSON / TXT',stage:'P1'},{id:'chatgpt',n:'ChatGPT 导出',d:'conversations.json',stage:'P1 首个平台 · 待 P0 选定'},{id:'claude',n:'Claude 导出',d:'对话导出包',stage:'P2'},{id:'agent',n:'Cursor / Agent 记录',d:'含工具调用 · 可用于 ADP',stage:'P1 后期'},{id:'auto',n:'自动抓取',d:'MVP 不支持',dis:true}];
+const GUIDES={
+ generic:{t:'通用文件',s:['支持 .md / .json / .txt，也可打包为 .zip 上传','每段对话用标题或空行分隔；JSON 需包含 role 与 content 字段','文件中的脚本不会被执行']},
+ chatgpt:{t:'ChatGPT 导出',s:['在 ChatGPT 设置中找到“数据控制”','选择“导出数据”，确认后等待邮件','下载邮件中的 zip，直接上传，无需解压']},
+ claude:{t:'Claude 导出',s:['在 Claude 设置中找到账户或隐私数据相关选项','申请导出数据，按邮件提示下载','上传下载得到的导出包']},
+ agent:{t:'Cursor / Agent 记录',s:['在工具中导出包含工具调用的会话记录（JSON）','确认记录包含工具名、参数和返回结果','上传后既可形成记忆，也可用于 ADP 导出']}};
+function guideModal(id){const g=GUIDES[id];openModal(`<h3>如何导出：${g.t}</h3><ol class="small" style="padding-left:18px;line-height:1.9">${g.s.map(x=>`<li>${x}</li>`).join('')}</ol><p class="small muted">入口名称以平台当前界面为准（示例）。</p><div class="row"><span class="spacer"></span><button class="btn pri" onclick="closeModal()">知道了</button></div>`)}
+const SEC_FAIL={
+ size:{name:'大小限制',title:`文件超过单文件上限 ${CFG.maxFile}（当前配置）`,msg:'已停止处理。',tip:'拆分后分批导入。'},
+ bomb:{name:'压缩炸弹',title:'压缩包解压后体积异常',msg:`解压后超过 ${CFG.maxUnzip}（当前配置），为保护本机已停止处理。`,tip:'确认文件来源，或解压后只上传需要的部分。'},
+ path:{name:'路径穿越',title:'压缩包内含有异常文件路径',msg:'部分文件会被写到 Vault 目录以外，为保护本机数据已停止处理。',tip:'重新从官方渠道导出后再上传。'},
+ type:{name:'格式不支持',title:'无法识别该文件类型',msg:'目前支持 .json / .md / .txt / .zip。',tip:'查看各来源的导出方法，导出为支持的格式。'}
+};
+const STAGES=['上传中','安全与重复检查中','解析中'];
+function resetImp(){S.imp={step:0,src:null,file:null,stage:-1,fail:null,ns:'research/project-a',extract:'now',method:'local',prog:0,batch:null,result:null}}
+function renderImport(){
+  const I=S.imp;const steps=['选择来源','上传与检查','解析预览','抽取候选','完成'];
+  $('#wz').innerHTML=steps.map((s,i)=>`<div class="wz ${i===I.step?'on':i<I.step?'done':''}">${i+1}. ${s}</div>`).join('');
+  const b=$('#imp-body');
+  if(I.step===0){
+    b.innerHTML=`<h3>选择来源</h3><div class="grid g4">${SRCS.map(s=>`<div class="src ${s.dis?'disabled':''} ${I.src===s.id?'on':''}" data-src="${s.id}"><b>${s.n}</b><div class="small muted">${s.d}</div>${s.stage?`<div style="margin-top:6px">${stg(s.stage)}</div>`:''}${s.dis?'':`<button class="btn link" data-guide="${s.id}" style="margin-top:6px">如何导出？</button>`}</div>`).join('')}</div>
+    <div class="small muted" style="margin-top:10px">P1 支持“通用文件 + 一种真实平台”（由 P0 验证后选定），其余来源按阶段开放。</div>
+    <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn pri" id="imp-next" ${I.src?'':'disabled'}>下一步</button></div>`;
+    $$('[data-src]').forEach(el=>el.onclick=e=>{if(e.target.closest('[data-guide]'))return;const s=SRCS.find(x=>x.id===el.dataset.src);if(s.dis){toast('MVP 只读取用户导出的记录，不做自动抓取');return}I.src=s.id;renderImport()});
+    $$('[data-guide]').forEach(x=>x.onclick=e=>{e.stopPropagation();guideModal(x.dataset.guide)});
+    $('#imp-next').onclick=()=>{I.step=1;renderImport()};
+  }else if(I.step===1){
+    const busy=I.stage>=0&&!I.fail;
+    let fileCard='';
+    if(I.file){
+      const dup=I.fail==='dup';
+      const stg2=STAGES.map((st,i)=>{let c='',t=st;
+        if(I.fail){if(i===0){c='done';t='✓ 上传完成'}else if(i===1){c=dup?'warn':'bad';t=dup?'! 文件已导入过':'✕ 安全检查未通过'}else t='解析 · 未开始'}
+        else if(i<I.stage){c='done';t='✓ '+['上传完成','检查通过','解析完成'][i]}else if(i===I.stage)c='on';
+        return `<div class="stg ${c}">${t}</div>`}).join('');
+      if(dup){
+        fileCard=`<div class="file" style="border-left:3px solid var(--warn)"><div class="row"><b class="mono">${I.file}</b><span class="tag warn">文件 hash 重复</span></div>
+        <div class="stages">${stg2}</div>
+        <p style="margin:12px 0 4px;font-weight:600">该文件已导入过</p><div class="small muted">与批次 <span class="mono">b_001</span> 的原始文件 hash 相同（<span class="mono">sha256:9c1e…a47b</span>），已跳过。如需重新抽取，可在导入记录中对该批次重新触发。</div>
+        <div class="small fsafe" style="margin-top:6px">✓ 未产生任何写入。</div>
+        <div class="row" style="margin-top:10px"><button class="btn sm" id="dup-see">查看批次 b_001</button><button class="btn sm pri" id="re-pick">重新选择文件</button></div></div>`;
+      }else if(I.fail){const f=SEC_FAIL[I.fail];
+        fileCard=`<div class="file bad"><div class="row"><b class="mono">${I.file}</b><span class="tag bad">安全检查未通过 · ${f.name}</span></div>
+        <div class="stages">${stg2}</div>
+        <p class="fmsg">${f.title}，${f.msg}</p><div class="small muted">${f.tip}</div>
+        <div class="small fsafe" style="margin-top:6px">✓ 未产生任何写入。</div>
+        <div class="row" style="margin-top:10px"><button class="btn sm pri" id="re-pick">重新选择文件</button><button class="btn sm" id="see-guide">查看导出说明</button></div></div>`;
+      }else fileCard=`<div class="file"><div class="row"><b class="mono">${I.file}</b><span class="spacer"></span>${busy?'<button class="btn sm" id="up-cancel">取消上传</button>':''}</div><div class="stages">${stg2}</div><div class="bar"><i id="up-bar" style="width:${Math.max(0,(I.stage)/3*100)}%"></i></div></div>`;
+    }
+    b.innerHTML=`<h3>上传文件</h3>${I.fail?'':`<div class="drop">拖拽文件到此处，或 <button class="btn sm" id="pick" ${busy?'disabled':''}>选择文件</button><div class="small" style="margin-top:8px">上传后依次进行：安全检查（路径穿越 / 大小 / 压缩炸弹 / 格式）→ 文件 hash 重复检查 → 解析 · 不执行任何脚本</div></div>`}
+    ${fileCard}
+    <div class="row" style="margin-top:16px"><button class="btn" id="imp-back" ${busy?'disabled':''}>上一步</button><span class="spacer"></span>
+    <span class="demo-only row" style="gap:8px"><select id="sim-sec" style="max-width:200px" ${busy?'disabled':''}><option value="">（演示）检查全部通过</option>${Object.entries(SEC_FAIL).map(([k,v])=>`<option value="${k}">（演示）安全检查失败：${v.name}</option>`).join('')}<option value="dup">（演示）文件已导入过</option></select>
+    <button class="btn" id="imp-fail" ${busy?'disabled':''}>（演示）解析失败</button></span>
+    <button class="btn pri" id="imp-next" ${busy||!I.file||I.fail?'disabled':''}>上传并解析</button></div>`;
+    const pk=$('#pick');if(pk)pk.onclick=()=>{I.file='export_2026-10.zip';I.stage=-1;I.fail=null;renderImport()};
+    const rp=$('#re-pick');if(rp)rp.onclick=()=>{I.file=null;I.fail=null;I.stage=-1;renderImport()};
+    const ds=$('#dup-see');if(ds)ds.onclick=()=>batchDetail('b_001');
+    const sg=$('#see-guide');if(sg)sg.onclick=()=>guideModal(I.src==='auto'?'generic':I.src||'generic');
+    const uc=$('#up-cancel');if(uc)uc.onclick=()=>{clearTimeout(I._t);I.stage=-1;toast('已取消上传，未产生任何写入');renderImport()};
+    $('#imp-back').onclick=()=>{I.step=0;I.file=null;I.fail=null;I.stage=-1;renderImport()};
+    $('#imp-fail').onclick=()=>{if(!I.file){toast('请先选择文件');return}openModal(`<h3>解析失败</h3><p>检查已通过，但第 3 个会话结构无法识别（IMPORT_PARSE_FAILED），整批已回滚，<b>未产生任何写入</b>。</p><div class="row"><span class="spacer"></span><button class="btn" onclick="closeModal()">下载错误报告</button><button class="btn pri" onclick="closeModal()">知道了</button></div>`)};
+    $('#imp-next').onclick=()=>{const simF=$('#sim-sec').value;
+      const tick=()=>{I.stage++;
+        if(I.stage===2&&simF){I.fail=simF;I.stage=1;
+          if(simF==='dup')log('user:console','import_skipped','—',I.file+' · sha256:9c1e…a47b','deny','duplicate file hash');
+          else log('user:console','import_blocked','—',I.file,'deny','security check: '+SEC_FAIL[simF].name);
+          renderImport();return}
+        if(I.stage>=3){I.step=2;I.stage=-1;renderImport();return}
+        renderImport();I._t=setTimeout(tick,600)};
+      I.stage=-1;tick()};
+  }else if(I.step===2){
+    const ag=I.src==='agent';
+    const sample=ag?[['user','09-30 14:02','把导入去重的 bug 修一下'],['tool_call','09-30 14:02','read_file("import/dedupe.py")'],['observation','09-30 14:02','（返回 182 行代码）'],['assistant','09-30 14:05','已修复：改为按消息内容 hash 判重。']]
+      :[['user','09-28 10:02','目前只考虑做一个小的MVP版本，先把本地保险箱和导出跑通。'],['assistant','09-28 10:02','好的，那我们先确定 MVP 的范围……'],['user','09-28 10:06','我不希望默认把这些记录传到云上，先放本地。']];
+    b.innerHTML=`<div class="row" style="margin-bottom:8px"><h3 style="margin:0">解析预览</h3><span class="tag ok">✓ 安全检查通过</span><span class="tag ok">✓ 文件未重复</span><span class="tag ok">✓ 解析成功</span></div><div class="grid g4" style="margin-bottom:14px">
+      <div class="card"><b style="font-size:20px">${ag?3:12}</b><div class="small muted">${ag?'Agent 任务':'会话'}</div></div>
+      <div class="card"><b style="font-size:20px">${ag?58:214}</b><div class="small muted">消息</div></div>
+      <div class="card"><b style="font-size:20px">${ag?17:0}</b><div class="small muted">工具调用</div></div>
+      <div class="card"><b style="font-size:20px">2</b><div class="small muted">重复消息（按消息内容 hash 判定，将跳过）</div></div></div>
+      <h3>样例消息 <span class="small muted" style="font-weight:400">${ag?'任务 1 / 3':'会话 1 / 12'}</span></h3>
+      <table class="samp"><thead><tr><th style="width:110px">角色</th><th style="width:110px">时间</th><th>内容</th></tr></thead><tbody>${sample.map(r=>`<tr><td><span class="tag ${r[0]==='user'?'brand':r[0].startsWith('tool')||r[0]==='observation'?'warn':''}">${r[0]}</span></td><td class="small muted">${r[1]}</td><td class="${r[0]==='tool_call'?'mono':''}">${esc(r[2])}</td></tr>`).join('')}</tbody></table>
+      <div class="small muted" style="margin-top:6px">请确认角色、时间和会话边界识别正确；如不正确，请返回上一步换用其他来源。</div>
+      <label>目标命名空间</label><div class="row"><select id="imp-ns" style="max-width:320px">${nsOptions(I.ns)}</select><span class="small muted">没有合适的？在下拉中选择“＋ 新建命名空间…”</span></div>
+      <div class="row" style="margin-top:16px"><button class="btn" id="imp-back">上一步</button><span class="spacer"></span><button class="btn pri" id="imp-next">确认入库</button></div>`;
+    $('#imp-back').onclick=()=>{I.step=1;renderImport()};
+    $('#imp-next').onclick=()=>{const ns=$('#imp-ns').value;if(ns===NEW){toast('请先完成新建或选择命名空间');return}I.ns=ns;
+      const id='b_'+String(S.batches.length+1).padStart(3,'0');
+      I.batch={id,src:SRCS.find(s=>s.id===I.src).n,ns,desc:ag?'3 个 Agent 任务 / 58 条消息 / 17 次工具调用':'12 个会话 / 214 条消息',ex:'none',method:'—',agent:ag,fh:'sha256:'+hash('raw'+id).slice(0,4)+'…'+hash(id).slice(0,4)};
+      S.batches.push(I.batch);log('user:console','import',ns,id+' · '+I.batch.fh,'allow','user action');
+      I.step=3;I.extract='now';I.method='local';renderImport();renderNav()};
+  }else if(I.step===3){
+    const bt=I.batch;const running=bt.ex==='running';
+    b.innerHTML=`<div class="info">✓ 原文已入库：<b>${bt.desc}</b>${bt.ex==='none'&&!bt._retry?'，跳过重复 2 条':''}。关闭此页也不会丢失数据。</div>
+    ${bt.ex==='failed'?`<div class="alert">上次抽取失败：${esc(bt.err||'未知原因')}。原文不受影响，可以重试。</div>`:''}
+    <h3>抽取候选记忆</h3>
+    <div class="opt ${I.extract==='now'?'on':''}" data-ex="now"><input type="radio" name="ex" ${I.extract==='now'?'checked':''}><div><b>立即抽取</b><div class="small muted">从本批记录中提取候选记忆，确认后才会进入记忆库</div></div></div>
+    <div class="opt ${I.extract==='later'?'on':''}" data-ex="later"><input type="radio" name="ex" ${I.extract==='later'?'checked':''}><div><b>暂不抽取</b><div class="small muted">仅保存原文，之后可在下方“导入记录”中随时抽取</div></div></div>
+    ${I.extract==='now'?`<label>抽取方式</label>
+    <div class="opt ${I.method==='local'?'on':''}" data-m="local"><input type="radio" name="m" ${I.method==='local'?'checked':''}><div><b>本地抽取</b> <span class="tag ok">默认</span><div class="small muted">全程在本机处理，数据不离开设备</div></div></div>
+    <div class="opt ${I.method==='cloud'?'on':''} ${S.cloudAllowed?'':'disabled'}" data-m="cloud"><input type="radio" name="m" ${I.method==='cloud'?'checked':''} ${S.cloudAllowed?'':'disabled'}><div><b>云端抽取</b> <span class="tag warn">数据将离开本机</span> ${stg('P1 可降级')}<div class="small muted">${S.cloudAllowed?'需要把内容发送到云端服务；开始前会逐批再次确认':'已在设置中关闭云端处理。<a href="#" data-go="settings">前往设置</a>'}</div></div></div>`:''}
+    ${running?`<div class="file"><div class="row"><b>抽取中</b><span class="tag ${I.method==='cloud'?'warn':'ok'}">${I.method==='cloud'?'云端处理 · 示例服务商':'本地处理'}</span><span class="spacer"></span><span class="small muted">已处理 ${I.prog} / ${bt._n} 个${bt.agent?'任务':'会话'}</span></div><div class="bar"><i style="width:${I.prog/bt._n*100}%"></i></div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" id="ex-bg">后台运行</button><button class="btn sm danger" id="ex-cancel">取消</button></div></div>`:''}
+    <div class="row" style="margin-top:16px"><span class="spacer"></span>${I.extract==='now'?`<button class="btn demo-only" id="ex-fail" ${running?'disabled':''}>（演示）模拟本地抽取失败</button><button class="btn pri" id="ex-go" ${running?'disabled':''}>${bt.ex==='failed'?'重试抽取':'开始抽取'}</button>`:`<button class="btn pri" id="ex-done">完成</button>`}</div>`;
+    $$('[data-ex]').forEach(el=>el.onclick=()=>{if(running)return;I.extract=el.dataset.ex;renderImport()});
+    $$('[data-m]').forEach(el=>el.onclick=e=>{if(running||e.target.closest('a'))return;if(el.dataset.m==='cloud'&&!S.cloudAllowed){toast('请先在设置中允许云端处理');return}I.method=el.dataset.m;renderImport()});
+    const done=$('#ex-done');if(done)done.onclick=()=>{if(bt.ex!=='failed')bt.ex='none';I.result={later:true};I.step=4;renderImport()};
+    const goBtn=$('#ex-go');if(goBtn)goBtn.onclick=()=>{if(SYS.everos==='down'){toast('记忆底座不可用，暂时无法抽取（原文已保存）');return}if(I.method==='cloud')cloudConfirm(bt,()=>startExtract(),()=>{I.method='local';startExtract()});else startExtract()};
+    const fb=$('#ex-fail');if(fb)fb.onclick=()=>localFail(bt);
+    const bg=$('#ex-bg');if(bg)bg.onclick=()=>{I.bg=true;toast('已转入后台，完成后在总览提示');go('home')};
+    const cc=$('#ex-cancel');if(cc)cc.onclick=()=>{clearTimeout(I._t);I.prog=0;bt.ex='none';toast('已取消抽取，已处理部分不生成候选');renderImport()};
+  }else{
+    const r=I.result,bt=I.batch;
+    if(r.later)b.innerHTML=`<h3>✓ 已归档原文</h3><p>本批记录未抽取候选。之后可在下方“导入记录”中点击“抽取候选”。</p><div class="row"><button class="btn" id="imp-again">继续导入</button><button class="btn pri" data-go="home">回到总览</button></div>`;
+    else b.innerHTML=`<h3>✓ 抽取完成 <span class="tag ${bt.method.startsWith('云端')?'warn':'ok'}">${bt.method}</span></h3>
+      <div class="kv" style="margin:10px 0 14px"><span>生成候选</span><span><b>${r.n}</b> 条，其中 <b>${r.noev}</b> 条无来源证据，需要单独处理</span>
+      ${r.adp?`<span>ADP 可导出</span><span>含真实工具调用的轨迹 <b>${r.adp}</b> 条，已加入 ADP 导出列表</span>`:''}</div>
+      <div class="row"><button class="btn" id="imp-again">继续导入</button><button class="btn" data-go="home">稍后处理</button><button class="btn pri" data-go="review">去审核候选</button></div>`;
+    $('#imp-again').onclick=()=>{resetImp();renderImport()};
+  }
+  renderBatches();
+}
+function cloudConfirm(bt,onSend,onLocal){
+  openModal(`<h3>数据将离开本机</h3><p>本次将发送 <b>${bt.desc}</b>（约 4.2 万字）到 <b>示例云服务商</b> 进行抽取和 embedding。</p>
+  <p class="small muted">发送后，内容会按该服务商的数据政策处理，无法撤回。<a href="#" onclick="return false">查看数据政策</a></p>
+  <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn" id="cc-send">确认发送</button><button class="btn pri" id="cc-local">改用本地抽取</button></div>`,()=>onLocal());
+  setTimeout(()=>{const x=$('#cc-local');x&&x.focus()},0);
+  $('#cc-local').onclick=()=>{closeModal(true);onLocal()};
+  $('#cc-send').onclick=()=>{closeModal(true);log('user:console','cloud_extract_consent',bt.ns,bt.id+' · ~42k chars · 示例云服务商','allow','user confirmed');onSend()};
+}
+function localFail(bt){const I=S.imp;clearTimeout(I._t);I.prog=0;
+  bt.ex='failed';bt.method='本地处理';bt.err='本地 embedding 模型未下载（示例）';bt._retry=true;
+  log('user:console','extract_candidates',bt.ns,bt.id,'deny','extraction failed');
+  notify('bad',`批次 <span class="mono">${bt.id}</span> 抽取失败：原文已保存，可在导入记录中重试。`,'import');
+  openModal(`<h3>本地抽取未完成</h3><p>${esc(bt.err)}。<b>原文已保存，不受影响</b>（ARCHIVED_EXTRACTION_FAILED）。</p><p class="small muted">批次已标记为“抽取失败”，可在导入记录中随时重试。</p>
+  <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn" id="lf-later">稍后重试</button>${S.cloudAllowed?'<button class="btn" id="lf-cloud">改用云端…</button>':''}<button class="btn pri" id="lf-retry">重试本地</button></div>
+  ${S.cloudAllowed?'':'<div class="small muted" style="margin-top:8px">云端处理已在设置中关闭，不会自动切换到云端。</div>'}`);
+  $('#lf-later').onclick=()=>{closeModal();renderImport()};
+  $('#lf-retry').onclick=()=>{closeModal();I.method='local';startExtract()};
+  const lc=$('#lf-cloud');if(lc)lc.onclick=()=>{closeModal();I.method='cloud';cloudConfirm(bt,()=>startExtract(),()=>{I.method='local';startExtract()})};
+  renderImport();renderNav();
+}
+function startExtract(){const I=S.imp,bt=I.batch;bt._n=bt.agent?3:12;I.prog=0;bt.ex='running';
+  const tick=()=>{I.prog+=bt.agent?1:3;if(I.prog>=bt._n){finishExtract();return}renderImport();I._t=setTimeout(tick,350)};tick()}
+function finishExtract(){const I=S.imp,bt=I.batch;bt.ex='done';bt.err=null;bt.method=I.method==='cloud'?'云端处理 · 示例服务商':'本地处理';I.prog=0;
+  bt.meta={everos:CFG.everos,llm:I.method==='cloud'?'示例云端模型':CFG.llm,emb:I.method==='cloud'?'示例云端 embedding':CFG.emb,tpl:CFG.tpl,at:now()};
+  const add=[{kind:'decision',text:'导入向导拆为 5 步，抽取候选放在入库之后。',quote:'抽取放在入库之后吧，原文先存下来。'},{kind:'pref',text:'用户希望云端处理每批都单独确认。',quote:'云端那块每次都要我点确认。'},{kind:'fact',text:'团队偏好在周五做版本评审。',quote:null}];
+  add.forEach((a,i)=>S.cands.push({id:'c_'+Date.now()+i,kind:a.kind,text:a.text,ns:bt.ns,src:a.quote?`${bt.src} · ${bt.id} / msg_0${i+3}`:'模型推断 · 无直接原话',quote:a.quote,evid:a.quote?'ev_'+hash(bt.id+i).slice(0,4):null,loc:a.quote?'字符 0–'+(a.quote.length-1):null,origin:'import'}));
+  let adp=0;if(bt.agent){adp=2;S.traces.unshift({id:bt.id+'_t1',name:'新导入：批量重命名脚本',src:'Cursor',tools:5,obs:true,outcome:true,consent:false,redact:2},{id:bt.id+'_t2',name:'新导入：依赖升级',src:'Cursor',tools:3,obs:true,outcome:true,consent:false,redact:0})}
+  log('user:console','extract_candidates',bt.ns,bt.id+' → 3 candidates','allow',bt.method);
+  I.result={n:3,noev:1,adp};I.step=4;
+  if(I.bg){I.bg=false;notify('ok',`批次 <span class="mono">${bt.id}</span> 抽取完成：生成 3 条候选，其中 1 条无来源证据。`,'review')}
+  renderImport();renderNav();if(S.page==='home')renderHome();toast('抽取完成，生成 3 条候选')}
+function batchDetail(id){const bt=S.batches.find(b=>b.id===id);if(!bt)return;const M=bt.meta;
+  const st={none:'未抽取',running:'抽取中',done:'已抽取',failed:'抽取失败'}[bt.ex];
+  openModal(`<h3>批次 <span class="mono">${bt.id}</span></h3>
+  <div class="kv"><span>来源</span><span>${bt.src}</span><span>命名空间</span><span class="mono">${bt.ns}</span><span>内容</span><span>${bt.desc}</span><span>原始文件</span><span class="mono small">${bt.fh||'—'}</span><span>抽取状态</span><span>${st}${bt.err?' · '+esc(bt.err):''}</span><span>处理方式</span><span>${bt.method}</span></div>
+  <h3 style="margin-top:14px">抽取信息</h3>
+  ${M?`<div class="kv"><span>记忆底座</span><span>${M.everos}</span><span>抽取模型</span><span>${M.llm}</span><span>embedding</span><span>${M.emb}</span><span>提示模板</span><span>${M.tpl}</span><span>完成时间</span><span>${M.at}</span></div>`:'<p class="small muted">尚未成功抽取，完成后会记录 EverOS 版本、模型、embedding 和提示模板。</p>'}
+  <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn" onclick="closeModal()">关闭</button>${bt.ex==='none'||bt.ex==='failed'?`<button class="btn pri" id="bd-ex">${bt.ex==='failed'?'重试抽取':'抽取候选'}</button>`:''}</div>`);
+  const x=$('#bd-ex');if(x)x.onclick=()=>{closeModal();openBatchExtract(bt)}}
+function openBatchExtract(bt){if(S.page!=='import')go('import');Object.assign(S.imp,{step:3,batch:bt,extract:'now',method:'local',prog:0});renderImport();window.scrollTo(0,0)}
+function renderBatches(){
+  const st={none:'<span class="tag">未抽取</span>',running:'<span class="tag brand">抽取中</span>',done:'<span class="tag ok">已抽取</span>',failed:'<span class="tag bad">抽取失败</span>'};
+  $('#batch-rows').innerHTML=S.batches.map(b=>`<tr><td><button class="btn link mono" data-bd="${b.id}">${b.id}</button></td><td>${b.src}</td><td class="mono small">${b.ns}</td><td class="small">${b.desc}</td><td>${st[b.ex]}${b.ex==='failed'?`<div class="small muted">${esc(b.err||'')}</div>`:''}</td><td class="small">${b.method}</td><td>${b.ex==='none'?`<button class="btn sm" data-bex="${b.id}">抽取候选</button>`:b.ex==='failed'?`<button class="btn sm pri" data-bex="${b.id}">重试抽取</button>`:''}</td></tr>`).join('')||emptyRow(7,'inbox','还没有导入记录','完成第一次导入后，每个批次都会出现在这里，未抽取的批次可以随时补做抽取。','',true);
+  $$('[data-bex]').forEach(x=>x.onclick=()=>openBatchExtract(S.batches.find(b=>b.id===x.dataset.bex)));
+  $$('[data-bd]').forEach(x=>x.onclick=()=>batchDetail(x.dataset.bd));
+}
+
+/* ================= 候选审核 ================= */
+function filteredCands(){const fs=$('#rv-src').value,fk=$('#rv-kind').value,fe=$('#rv-ev').value;
+  return S.cands.filter(c=>(!fs||c.origin===fs)&&(!fk||c.kind===fk)&&(!fe||(fe==='ev'?hasEv(c):!hasEv(c))))}
+function nextOf(id){const l=filteredCands();const i=l.findIndex(c=>c.id===id);const n=l[i+1]||l[i-1];return n?n.id:null}
+function evTag(c){return hasEv(c)?'':c.evBroken?'<span class="tag bad">证据失效</span>':c.claimed?'<span class="tag warn">Agent 自报引用 · 不算证据</span>':'<span class="tag warn">无来源证据</span>'}
+function renderReview(){
+  const l=$('#cand-list');const ev=$('#evidence'),grid=ev.parentElement;
+  const tb=[$('#cb-all'),$('#rv-src'),$('#rv-kind'),$('#rv-ev'),$('#btn-batch')];tb.forEach(x=>x.disabled=!S.cands.length);
+  if(!S.cands.length){grid.style.gridTemplateColumns='1fr';ev.style.display='none';
+    const had=S.stats.ok+S.stats.no;
+    l.innerHTML=`<div class="card">${had?emptyHTML('check','全部候选已处理',`本次确认 ${S.stats.ok} 条，拒绝 ${S.stats.no} 条。新的候选会在导入抽取或 Agent 提交后出现在这里。`,'<button class="btn pri" data-go="library">去记忆库</button><button class="btn" data-go="import">继续导入</button>')
+      :emptyHTML('inbox','暂无待审核的候选记忆','导入对话或 Agent 记录并抽取后，候选会出现在这里；也可以手动新增一条。','<button class="btn pri" data-go="import">去导入</button><button class="btn" onclick="$(\'#btn-manual\').click()">人工新增</button>')}</div>`;return}
+  grid.style.gridTemplateColumns='';ev.style.display='';
+  const list=filteredCands();
+  if(list.length&&!list.some(c=>c.id===S.selCand))S.selCand=list[0].id;
+  l.innerHTML=list.length?list.map(c=>`<div class="cand ${S.selCand===c.id?'on':''}" data-c="${c.id}">
+    <input type="checkbox" class="cb" value="${c.id}" ${hasEv(c)?'':'disabled title="无有效证据的候选需单独处理，不能批量确认"'} onclick="event.stopPropagation()">
+    <div style="flex:1"><span class="tag ${c.kind}">${KIND[c.kind]}</span><span class="tag">${c.ns}</span>${evTag(c)}<span class="tag ${c.origin==='agent'?'brand':''}">${c.origin==='agent'?c.from+' · propose_memory':'导入抽取'}</span><span class="tag" title="${esc(EXT_DESC[c.ext||'ask'])}">对外：${EXT[c.ext||'ask']}</span>
+    <div style="margin-top:6px">${esc(c.text)}</div><div class="small muted">${esc(c.src)}</div>
+    <div class="actions">${hasEv(c)?'<button class="btn sm pri" data-act="ok">确认</button><button class="btn sm" data-act="edit">修正后确认</button>':'<button class="btn sm pri" data-act="manual">标记为人工新增并确认</button>'}<button class="btn sm danger" data-act="no">拒绝</button></div></div></div>`).join(''):`<div class="card">${emptyHTML('search','当前筛选下没有候选','换个来源、类型或证据状态试试。','<button class="btn" id="rv-clear">清除筛选</button>',true)}</div>`;
+  const rc=$('#rv-clear');if(rc)rc.onclick=()=>{$('#rv-src').value='';$('#rv-kind').value='';$('#rv-ev').value='';renderReview()};
+  $$('[data-c]').forEach(el=>el.onclick=e=>{const id=el.dataset.c;const a=e.target.dataset.act;
+    if(a==='ok')confirmCand(id);else if(a==='edit')editCand(id);else if(a==='manual')editCand(id,true);else if(a==='no')rejectCand(id);else{S.selCand=id;renderReview()}});
+  $('#cb-all').checked=false;
+  const c=S.cands.find(x=>x.id===S.selCand);
+  let h='<h3>证据</h3>';
+  if(!c)h+=emptyHTML('quote','选择一条候选','点击左侧候选，在这里查看它的来源原话。','',true);
+  else if(hasEv(c))h+=`<div class="small muted">${esc(c.src)}</div><div class="quote">${esc(c.quote)}</div><div class="evloc">${c.evid} · ${c.loc} · sha256:${hash(c.quote)}</div><div class="row" style="margin-top:8px"><button class="btn sm" id="ev-open">打开原对话</button></div>`;
+  else if(c.evBroken)h+=`<div class="alert" style="margin-top:8px"><b>证据失效（EVIDENCE_NOT_FOUND）</b><br>Evidence <span class="mono">${c.evid}</span> 指向的原始消息在归档中已找不到（示例：原文件被替换或损坏），不能按普通流程确认。</div><div class="small muted">抽取时记录的引用：</div><div class="quote" style="border-left-color:var(--bad)">${esc(c.quote)}</div><div class="small">如果内容属实，可“标记为人工新增并确认”；否则建议拒绝。</div>`;
+  else if(c.claimed)h+=`<div class="note" style="margin-top:8px"><b>Agent 自报的引用，不能作为证据。</b><br>由 <span class="mono">${c.from}</span> 通过 propose_memory 提交；附带的引用在 Vault 已归档的原始消息中找不到对应的 Evidence ID。</div><div class="small muted">Agent 附带的引用：</div><div class="quote" style="border-left-color:var(--warn)">${esc(c.claimed)}</div><div class="small">如果内容属实，可“标记为人工新增并确认”；否则建议拒绝。</div>`;
+  else h+=`<div class="note" style="margin-top:8px"><b>无直接原话，此条为模型推断。</b><br>${c.origin==='agent'?`由 <span class="mono">${c.from}</span> 通过 propose_memory 提交。`:'由抽取引擎根据上下文总结。'}不能直接确认：如果内容属实，请“标记为人工新增并确认”，否则建议拒绝。</div>`;
+  ev.innerHTML=h;
+  const eo=$('#ev-open');if(eo)eo.onclick=()=>toast('原型：打开原对话并定位到该消息');
+}
+$('#rv-src').onchange=renderReview;$('#rv-kind').onchange=renderReview;$('#rv-ev').onchange=renderReview;
+$('#cb-all').onchange=e=>$$('.cb:not(:disabled)').forEach(x=>x.checked=e.target.checked);
+function confirmCand(id,patch,quiet){const c=S.cands.find(x=>x.id===id);if(!c)return;const ev=hasEv(c);
+  if(!ev&&!(patch&&patch.manual)){editCand(id,true);return}
+  const nx=nextOf(id);const orig=c.text;Object.assign(c,patch||{});
+  const mid='m_'+String(S.mems.length+1).padStart(3,'0');
+  const evKind=ev?(patch&&patch.modified?'human_modified':'human_verified'):'human_authored';
+  const hist=['candidate_created'+(c.origin==='agent'?' · '+c.from:'')];
+  if(orig!==c.text)hist.push(`edited（原候选：${orig}）${patch&&patch.note?' · 修订说明：'+patch.note:''}`);
+  hist.push('confirmed · '+evKind);
+  S.mems.push({id:mid,kind:c.kind,text:c.text,ns:c.ns,status:'confirmed',rev:1,src:ev?c.src:'人工新增',quote:ev?c.quote:null,evid:ev?c.evid:null,loc:ev?c.loc:null,evKind,ext:c.ext||'ask',exp:c.exp||'',tc:false,idx:'pending',prev:[],hist});
+  idxLater(mid);
+  log('user:console','confirm_candidate',c.ns,c.id+' → '+mid,'allow','user action');
+  S.cands=S.cands.filter(x=>x.id!==id);if(S.selCand===id||!S.selCand)S.selCand=nx;S.stats.ok++;
+  if(!quiet)toast('已确认 · 索引处理中，完成后可被检索');render();}
+function rejectCand(id){const c=S.cands.find(x=>x.id===id);const idx=S.cands.indexOf(c);const nx=nextOf(id);
+  S.cands.splice(idx,1);S.stats.no++;if(S.selCand===id)S.selCand=nx;log('user:console','reject_candidate',c.ns,c.id,'allow','user action');render();
+  toast('已拒绝（保留 rejected 事件）','恢复',()=>{S.cands.splice(idx,0,c);S.stats.no--;S.selCand=c.id;log('user:console','undo_reject',c.ns,c.id,'allow','user action');render();toast('已恢复该候选')})}
+function editCand(id,needManual){const c=S.cands.find(x=>x.id===id);const ev=hasEv(c);
+  openModal(`<h3>${needManual?'标记为人工新增并确认':'修正后确认'}</h3>${needManual?`<div class="note">该候选没有有效证据${c.evBroken?'（证据已失效）':c.claimed?'（Agent 自报的引用不能作为证据）':''}，只能作为人工新增确认（evidence_kind: human_authored）。</div>`:''}
+  <label>记忆文本</label><textarea id="e-t" maxlength="500">${esc(c.text)}</textarea><div class="small muted" id="e-mod" style="margin-top:4px"></div>
+  ${ev?`<div id="e-notew" style="display:none"><label>修订说明 <span id="e-req" class="muted"></span></label><input type="text" id="e-note" placeholder="例如：补全主语，原话指的是 project-a"></div>`:''}
+  <label>类型</label><select id="e-k">${Object.entries(KIND).map(([k,v])=>`<option value="${k}" ${k===c.kind?'selected':''}>${v}</option>`).join('')}</select>
+  <label>命名空间</label><select id="e-n">${nsOptions(c.ns)}</select>
+  <label>有效期</label><select id="e-exp"><option value="">长期</option><option value="${addDays(TODAY,30)}">30 天</option><option value="${addDays(TODAY,90)}">90 天</option></select>
+  <label>对外使用（external_use）</label><select id="e-x">${extOptions(c.ext||'ask')}</select><div class="small muted" id="e-xd" style="margin-top:4px"></div>
+  ${ev?'':`<div class="checks" style="margin-top:8px"><label><input type="checkbox" id="e-m">我确认这是人工新增，无来源证据</label></div>`}
+  <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn" onclick="closeModal()">取消</button><button class="btn pri" id="e-ok">确认</button></div>`);
+  bindExtDesc('#e-x','#e-xd');
+  const upd=()=>{if(!ev)return;const r=ratio(c.text,$('#e-t').value.trim());const big=r>=0.3;$('#e-notew').style.display=r>0?'':'none';$('#e-req').textContent=big?'（必填）':'（可选）';
+    $('#e-mod').innerHTML=r===0?'':big?'<span class="tag warn">改动较大</span>将标记为 human_modified，原候选文本保留在版本时间线中':'小幅修改，证据仍记为人工核对（human_verified）'};
+  $('#e-t').oninput=upd;
+  $('#e-ok').onclick=()=>{const t=$('#e-t').value.trim();if(!t){toast('记忆文本不能为空');return}
+    if($('#e-n').value===NEW){toast('请先完成新建或选择命名空间');return}
+    const base={text:t,kind:$('#e-k').value,ns:$('#e-n').value,ext:$('#e-x').value,exp:$('#e-exp').value};
+    if(ev){const big=ratio(c.text,t)>=0.3,note=$('#e-note').value.trim();if(big&&!note){toast('改动较大，请填写修订说明');$('#e-note').classList.add('invalid');return}
+      closeModal();confirmCand(id,{...base,modified:big,note})}
+    else{if(!$('#e-m').checked){toast('请勾选“人工新增，无来源证据”，或改为拒绝');return}closeModal();confirmCand(id,{...base,manual:true})}};
+}
+$('#btn-batch').onclick=()=>{const ids=$$('.cb:checked').map(x=>x.value).filter(id=>{const c=S.cands.find(x=>x.id===id);return c&&hasEv(c)});
+  if(!ids.length){toast('请先勾选有证据的候选');return}
+  openModal(`<h3>批量确认 ${ids.length} 条候选</h3><p class="small muted">批量确认只对有证据的候选生效；无证据、证据失效或 Agent 自报引用的候选需要逐条处理。</p>
+  <label>对外使用（统一设置）</label><select id="bc-x">${extOptions('ask')}</select><div class="small muted" id="bc-xd" style="margin-top:4px"></div>
+  <label>有效期（统一设置）</label><select id="bc-exp"><option value="">长期</option><option value="${addDays(TODAY,30)}">30 天</option><option value="${addDays(TODAY,90)}">90 天</option></select>
+  <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn" onclick="closeModal()">取消</button><button class="btn pri" id="bc-ok">确认 ${ids.length} 条</button></div>`);
+  bindExtDesc('#bc-x','#bc-xd');
+  $('#bc-ok').onclick=()=>{const ext=$('#bc-x').value,exp=$('#bc-exp').value;closeModal();
+    ids.forEach(id=>{const c=S.cands.find(x=>x.id===id);c.ext=ext;c.exp=exp;confirmCand(id,null,true)});
+    const left=S.cands.filter(c=>!hasEv(c)).length;toast(`已确认 ${ids.length} 条 · 索引处理中`+(left?`；还有 ${left} 条无有效证据的候选需单独处理`:''));render()}};
+$('#btn-manual').onclick=()=>{
+  openModal(`<h3>人工新增记忆</h3><p class="small muted">手动输入或粘贴一条记忆（一条记忆一个事实）。粘贴时自动去除格式。</p>
+  <label>记忆内容</label><textarea id="mn-t" maxlength="500" placeholder="例如：周报统一在周五 18:00 前提交"></textarea>
+  <div class="row small"><span class="muted" id="mn-c">0 / 500</span><span class="spacer"></span><span class="muted">有文件？<a href="#" data-go="import">去导入 →</a></span></div>
+  <div class="note" id="mn-long" style="display:none;margin-top:6px">内容较多，建议通过导入流程上传文件，系统会自动拆分成多条候选。<a href="#" data-go="import">去导入</a></div>
+  <label>类型</label><select id="mn-k">${Object.entries(KIND).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select>
+  <label>命名空间</label><select id="mn-n">${nsOptions('research/project-a')}</select>
+  <label>对外使用（external_use）</label><select id="mn-x">${extOptions('ask')}</select><div class="small muted" id="mn-xd" style="margin-top:4px"></div>
+  <div class="checks" style="margin-top:8px"><label><input type="checkbox" id="mn-m">我确认这是人工新增，无来源证据（human_authored）</label></div>
+  <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn" onclick="closeModal()">取消</button><button class="btn pri" id="mn-ok" disabled>保存</button></div>`);
+  bindExtDesc('#mn-x','#mn-xd');
+  const upd=()=>{const v=$('#mn-t').value;$('#mn-c').textContent=v.length+' / 500';$('#mn-long').style.display=v.length>=450?'':'none';$('#mn-ok').disabled=!v.trim()||!$('#mn-m').checked};
+  $('#mn-t').oninput=upd;$('#mn-m').onchange=upd;
+  $('#mn-t').onpaste=e=>{e.preventDefault();const t=(e.clipboardData||window.clipboardData).getData('text/plain');document.execCommand('insertText',false,t);upd()};
+  $('#mn-ok').onclick=()=>{if($('#mn-n').value===NEW){toast('请先完成新建或选择命名空间');return}const id='c_m'+Date.now();
+    S.cands.unshift({id,kind:$('#mn-k').value,text:$('#mn-t').value.trim(),ns:$('#mn-n').value,src:'人工新增',quote:null,evid:null,origin:'manual',ext:$('#mn-x').value});
+    closeModal();confirmCand(id,{manual:true})};
+};
+document.addEventListener('keydown',e=>{if(S.page!=='review'||V.status!=='unlocked')return;
+  if($('#mask').classList.contains('open')||$('#mask2').classList.contains('open'))return;
+  if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||e.ctrlKey||e.metaKey||e.altKey)return;
+  const l=filteredCands();if(!l.length)return;const i=Math.max(0,l.findIndex(c=>c.id===S.selCand));const c=l[i];const k=e.key.toLowerCase();
+  if(k==='j'||k==='arrowdown'){S.selCand=l[Math.min(i+1,l.length-1)].id;renderReview()}
+  else if(k==='k'||k==='arrowup'){S.selCand=l[Math.max(i-1,0)].id;renderReview()}
+  else if(k==='y'){hasEv(c)?confirmCand(c.id):editCand(c.id,true)}
+  else if(k==='e'){editCand(c.id,!hasEv(c))}
+  else if(k==='n'){rejectCand(c.id)}
+  else return;
+  e.preventDefault()});
+
+/* ================= 记忆库 ================= */
+function statusTag(m){if(m.status==='revoked')return '<span class="tag bad">已撤销</span>';if(m.status==='deleted')return '<span class="tag bad">删除标记</span>';if(memExpired(m))return '<span class="tag">已过期</span>';return '<span class="tag ok">有效</span>'+(m.idx==='pending'?'<span class="tag warn">索引处理中</span>':'')}
+const extTag=m=>`<span class="tag ${m.ext==='allow'?'ok':m.ext==='deny'?'bad':''}" title="${esc(EXT_DESC[m.ext])}">${EXT[m.ext]}</span>`;
+function renderLibrary(){
+  const nss=['全部',...allNs()];
+  $('#ns-list').innerHTML=nss.map(n=>`<div class="ns ${S.ns===n?'on':''}" data-ns="${n}" title="${(S.nsReg.find(x=>x.name===n)||{}).desc||''}">${n} <span class="muted">${n==='全部'?S.mems.filter(visible).length:S.mems.filter(m=>m.ns===n&&visible(m)).length}</span></div>`).join('');
+  $$('[data-ns]').forEach(e=>e.onclick=()=>{S.ns=e.dataset.ns;renderLibrary()});
+  $('#lib-new-ns').onclick=()=>newNsModal(f=>{S.ns=f;renderLibrary()});
+  const down=SYS.everos==='down';
+  $('#lib-down').innerHTML=down?'<div class="note">记忆底座不可用，检索测试暂停；列表为最近一次同步的结果。</div>':'';
+  $('#q').disabled=down;
+  const F=S.libFocus;
+  $('#lib-focus').innerHTML=F?`<div class="info row"><span>仅显示审计事件涉及的记忆：<b class="mono">${F.join(', ')}</b></span><span class="spacer"></span>${F.some(id=>{const m=S.mems.find(x=>x.id===id);return m&&m.status==='confirmed'})?'<button class="btn sm danger" id="lf-rv">撤销这些记忆</button>':''}<button class="btn sm" id="lf-x">清除</button></div>`:'';
+  if(F){$('#lf-x').onclick=()=>{S.libFocus=null;renderLibrary()};const rv=$('#lf-rv');if(rv)rv.onclick=()=>revokeMany(F.filter(id=>{const m=S.mems.find(x=>x.id===id);return m&&m.status==='confirmed'}))}
+  const q=$('#q').value.trim(),fs=$('#f-status').value;
+  const inNs=m=>S.ns==='全部'||m.ns===S.ns;
+  if(fs==='superseded'&&!F){
+    const rows=S.mems.filter(m=>m.status!=='deleted'&&inNs(m)).flatMap(m=>m.prev.map(p=>({m,p}))).filter(x=>!q||x.p.text.includes(q));
+    $('#mem-rows').innerHTML=rows.length?rows.map(({m,p})=>`<tr class="click dim" data-mr="${m.id}|${p.rev}"><td><span class="tag ${m.kind}">${KIND[m.kind]}</span></td><td>${esc(p.text)}</td><td class="mono">${m.ns}</td><td>—</td><td><span class="tag">被替代 · 当前 r${m.rev}</span></td><td>${p.rev}</td></tr>`).join(''):emptyRow(6,'search','没有被替代的历史版本','修正记忆后，旧版本会出现在这里，只读查看。','',true);
+    $$('[data-mr]').forEach(e=>e.onclick=()=>{const [id,r]=e.dataset.mr.split('|');openDrawer(id,+r)});return}
+  const match=m=>fs==='all'||(fs==='active'&&visible(m))||(fs==='expired'&&m.status==='confirmed'&&memExpired(m))||fs===m.status;
+  const rows=S.mems.filter(m=>(F?F.includes(m.id):inNs(m)&&match(m))&&(!q||(m.status!=='deleted'&&m.text.includes(q))));
+  $('#mem-rows').innerHTML=rows.length?rows.map(m=>`<tr class="click ${!visible(m)?'dim':''}" data-m="${m.id}"><td><span class="tag ${m.kind}">${KIND[m.kind]}</span></td><td>${m.status==='deleted'?'<span class="muted">（已删除，正文不可查看）</span>':esc(m.text)}</td><td class="mono">${m.ns}</td><td>${extTag(m)}</td><td>${statusTag(m)}</td><td>${m.rev}</td></tr>`).join(''):(!S.mems.length?emptyRow(6,'db','记忆库还是空的','导入记录并审核候选后，确认的记忆会按命名空间归档在这里。','<button class="btn pri" data-go="import">去导入</button><button class="btn" data-go="review">去审核候选</button>')
+    :S.ns!=='全部'&&!S.mems.some(m=>m.ns===S.ns)?emptyRow(6,'db',`<span class="mono">${S.ns}</span> 还没有记忆`,'导入时选择这个命名空间，或在候选审核中把候选归入它。','<button class="btn" data-go="import">去导入</button>',true)
+    :emptyRow(6,'search','没有匹配的记忆',q?`没有包含“${esc(q)}”的记忆。`:'当前状态筛选下没有记忆。','<button class="btn" id="lib-clear">清除筛选</button>',true));
+  const lc=$('#lib-clear');if(lc)lc.onclick=()=>{$('#q').value='';$('#f-status').value='active';S.ns='全部';renderLibrary()};
+  $$('[data-m]').forEach(e=>e.onclick=()=>openDrawer(e.dataset.m));
+}
+function revokeMany(ids){
+  openModal(`<h3>撤销 ${ids.length} 条记忆？</h3><p>撤销后立即从 <b>检索、Memory Pack、MCP 响应、ADP 导出</b> 中排除：<span class="mono">${ids.join(', ')}</span></p><div class="note">已被第三方读取的内容无法收回。</div><div class="row"><span class="spacer"></span><button class="btn" onclick="closeModal()">取消</button><button class="btn dangerfill" id="rm-ok">确认撤销</button></div>`);
+  $('#rm-ok').onclick=()=>{ids.forEach(id=>{const m=S.mems.find(x=>x.id===id);m.status='revoked';m.hist.push('revoked');log('user:console','revoke',m.ns,m.id,'allow','user action · from audit')});closeModal();toast('已撤销 '+ids.length+' 条 · 已从 4 个出口排除');render()};
+}
+$('#q').oninput=renderLibrary;$('#f-status').onchange=renderLibrary;
+function openDrawer(id,rev){const m=S.mems.find(x=>x.id===id);if(!m)return;const d=$('#drawer');
+  const old=rev&&rev!==m.rev?m.prev.find(p=>p.rev===rev):null;
+  if(old){d.innerHTML=`<div class="row"><b class="mono">${m.id}</b><span class="tag">r${old.rev} · 已被替代</span><span class="spacer"></span><button class="btn sm" onclick="closeDrawer()">关闭</button></div>
+    <div class="info" style="margin-top:12px">这是历史版本 r${old.rev}，已被 r${m.rev} 替代，只读查看。检索、Memory Pack 和 MCP 只返回当前版本。</div>
+    <p style="font-size:15px">${esc(old.text)}</p><div class="row" style="margin-top:12px"><button class="btn" id="d-cur">查看当前版本 r${m.rev}</button></div>`;
+    d.classList.add('open');$('#d-cur').onclick=()=>openDrawer(id);return}
+  const del=m.status==='deleted',act=visible(m);
+  d.innerHTML=`<div class="row"><b class="mono">${m.id}</b>${statusTag(m)}<span class="spacer"></span><button class="btn sm" onclick="closeDrawer()">关闭</button></div>
+  <p style="font-size:15px">${del?'<span class="muted">（已删除，正文不可查看）</span>':esc(m.text)}</p>
+  <div class="kv"><span>类型</span><span>${KIND[m.kind]}</span><span>命名空间</span><span class="mono">${m.ns}</span><span>revision</span><span>r${m.rev}</span>
+  <span>对外使用</span><span>${act?`<select id="d-ext" style="max-width:220px">${extOptions(m.ext)}</select><div class="small muted" id="d-extd" style="margin-top:4px"></div>`:EXT[m.ext]}</span>
+  <span>训练授权</span><span>${m.tc?'已授权':'未授权'}</span><span>有效期</span><span>${m.exp?'至 '+m.exp+(memExpired(m)?'（已过期）':''):'长期'}</span>
+  <span>索引</span><span>${m.idx==='pending'?'<span class="tag warn">处理中</span> 已生效，暂不可被检索':'已同步'}</span></div>
+  <h3 style="margin-top:16px">证据 <span class="tag">${m.evKind}</span></h3>
+  ${del?'<div class="small muted">已删除</div>':m.evid?`<div class="small muted">${esc(m.src)} · ${EVK[m.evKind]}</div><div class="quote">${esc(m.quote)}</div><div class="evloc">${m.evid} · ${m.loc||''}</div>`:'<div class="small muted">人工新增，无来源证据（evidence_kind: human_authored）</div>'}
+  <h3 style="margin-top:16px">版本时间线</h3><div class="tl">${m.hist.map(h=>`<div class="mono small">${esc(h)}</div>`).join('')}${m.prev.map(p=>`<div><button class="btn link" data-dv="${p.rev}">查看 r${p.rev}（已被替代）</button></div>`).join('')}</div>
+  ${act?`<div class="row" style="margin-top:16px"><button class="btn" id="d-rev">修正</button><button class="btn danger" id="d-revoke">撤销</button><button class="btn danger" id="d-del">删除</button></div>
+  <p class="small muted">撤销：保留记录，可只读查看。删除：仅保留删除标记，正文不可再查看。两者都会立即从检索、Memory Pack、MCP 和训练导出中排除；已交出的内容无法收回。</p>`:'<p class="small muted" style="margin-top:16px">该记忆已失效，只读查看。</p>'}`;
+  d.classList.add('open');
+  $$('[data-dv]').forEach(b=>b.onclick=()=>openDrawer(id,+b.dataset.dv));
+  if(!act)return;
+  bindExtDesc('#d-ext','#d-extd');
+  const sel=$('#d-ext');sel.onchange=()=>{const v=sel.value,oldv=m.ext;
+    const apply=()=>{m.ext=v;m.hist.push('external_use: '+oldv+' → '+v);log('user:console','set_external_use',m.ns,m.id+' · '+oldv+'→'+v,'allow','user action');toast('对外使用已改为“'+EXT[v]+'”');openDrawer(id);render()};
+    if(v==='allow'){const gs=S.grants.filter(g=>g.ns===m.ns&&grantState(g)==='active');
+      openModal(`<h3>改为“允许外发”？</h3><p>改为允许后：</p><ul class="small" style="padding-left:18px;line-height:1.8"><li>Memory Pack 会默认包含这条记忆</li><li>${gs.length?`已获授权读取 <span class="mono">${m.ns}</span> 的 ${gs.length} 个 Agent（${gs.map(g=>'<span class="mono">'+g.sub+'</span>').join('、')}）可以读取它`:`当前没有 Agent 获授权读取 <span class="mono">${m.ns}</span>；之后获授权的 Agent 将可以读取`}</li></ul><div class="note">Agent 读取后的内容无法收回。</div><div class="row"><span class="spacer"></span><button class="btn" id="xa-x">取消</button><button class="btn pri" id="xa-ok">确认改为允许外发</button></div>`,()=>{sel.value=oldv;bindExtDesc('#d-ext','#d-extd')});
+      $('#xa-x').onclick=()=>closeModal();$('#xa-ok').onclick=()=>{closeModal(true);apply()}}
+    else apply()};
+  $('#d-rev').onclick=()=>{openModal(`<h3>修正记忆</h3><p class="small muted">将基于 r${m.rev} 生成 r${m.rev+1}，旧版本标记为被替代；所有出口只返回新版本。</p><textarea id="r-t" maxlength="500">${esc(m.text)}</textarea><div class="small muted" id="r-mod" style="margin-top:4px"></div>
+    <label>修订说明 <span id="r-req" class="muted">（可选）</span></label><input type="text" id="r-note" placeholder="说明为什么修改">
+    <label class="demo-only small" style="display:flex;gap:6px;align-items:center;color:var(--text);margin-top:10px"><input type="checkbox" id="r-conf">（演示）模拟：此记忆已在其他窗口被修改</label>
+    <div class="note" style="margin-top:8px">已被 Agent 读取或已导出的旧版本无法收回。</div><div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn" onclick="closeModal()">取消</button><button class="btn pri" id="r-ok">保存</button></div>`);
+    const upd=()=>{const r=ratio(m.text,$('#r-t').value.trim());const big=!!m.evid&&r>=0.3;$('#r-req').textContent=big?'（必填）':'（可选）';$('#r-mod').innerHTML=big?'<span class="tag warn">改动较大</span>证据将标记为 human_modified':''};$('#r-t').oninput=upd;
+    $('#r-ok').onclick=()=>{const v=$('#r-t').value.trim();if(!v||v===m.text){closeModal();return}
+      if($('#r-conf').checked){conflictModal(m,v);return}
+      const big=!!m.evid&&ratio(m.text,v)>=0.3,note=$('#r-note').value.trim();if(big&&!note){toast('改动较大，请填写修订说明');$('#r-note').classList.add('invalid');return}
+      m.prev.push({rev:m.rev,text:m.text});m.rev++;m.text=v;if(big)m.evKind='human_modified';m.idx='pending';idxLater(m.id);
+      m.hist.push(`revised r${m.rev}（r${m.rev-1} 被替代）${note?' · 修订说明：'+note:''}`);log('user:console','revise',m.ns,m.id+' r'+m.rev,'allow','user action');closeModal();toast('已生成 r'+m.rev+' · 索引处理中');openDrawer(id);render()}};
+  $('#d-revoke').onclick=()=>{openModal(`<h3>撤销这条记忆？</h3><p>撤销后立即从 <b>检索、Memory Pack、MCP 响应、ADP 导出</b> 中排除（不依赖索引完成），记录保留、可只读查看。</p><div class="note">已被第三方读取的内容无法收回。</div><div class="row"><span class="spacer"></span><button class="btn" onclick="closeModal()">取消</button><button class="btn dangerfill" id="rv-ok">确认撤销</button></div>`);
+    $('#rv-ok').onclick=()=>{m.status='revoked';m.hist.push('revoked');log('user:console','revoke',m.ns,m.id,'allow','user action');closeModal();toast('已撤销 · 已从 4 个出口排除');openDrawer(id);render()}};
+  $('#d-del').onclick=()=>{openModal(`<h3>删除记忆</h3><p class="small">首期为删除标记 + 索引移除 + 导出排除，正文不可再查看。请输入 <b class="mono">${m.id}</b> 确认。</p><input type="text" id="dl-in"><div class="err" id="dl-err"></div><div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn" onclick="closeModal()">取消</button><button class="btn dangerfill" id="dl-ok">删除</button></div>`);
+    $('#dl-ok').onclick=()=>{if($('#dl-in').value.trim()!==m.id){$('#dl-err').textContent='ID 不匹配';$('#dl-in').classList.add('invalid');return}m.status='deleted';m.hist.push('deleted');log('user:console','delete',m.ns,m.id,'allow','user action');closeModal();closeDrawer();toast('已删除标记 · 已从 4 个出口排除');render()}};
+}
+function conflictModal(m,v){openModal(`<h3>保存未完成：版本冲突</h3><div class="alert">MEMORY_REVISION_CONFLICT</div><p>你基于 r${m.rev} 修改，但这条记忆已在其他窗口更新为 r${m.rev+1}。为避免覆盖，本次修改<b>未保存</b>。</p><div class="small muted">你的修改内容：</div><pre>${esc(v)}</pre><div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn" id="cf-cp">复制我的修改</button><button class="btn pri" id="cf-rf">刷新到最新版本</button></div>`);
+  $('#cf-cp').onclick=()=>{try{navigator.clipboard.writeText(v)}catch(e){}toast('已复制你的修改')};
+  $('#cf-rf').onclick=()=>{m.prev.push({rev:m.rev,text:m.text});m.rev++;m.hist.push(`revised r${m.rev}（其他窗口 · 演示）`);closeModal();toast('已刷新到 r'+m.rev+'，可基于最新版本重新修改');openDrawer(m.id);render()}}
+function closeDrawer(){$('#drawer').classList.remove('open')}
+
+/* ================= Memory Pack ================= */
+let packSel=null;const packSkip=new Set(),packAskIn=new Set();
+const FMT_HINT={md:'适合直接粘贴给对话模型。',json:'适合程序读取，字段与 vault-memory/1 对齐。',okf:'实验性：每条记忆一段 YAML 头 + Markdown 正文，不作为 MVP 主格式。'};
+function renderPack(){
+  const nss=allNs();if(!packSel){let saved=null;try{saved=JSON.parse(localStorage.getItem('mv-pack-ns')||'null')}catch(e){}packSel=new Set((saved||['research/project-a','research/memo-vault']).filter(n=>nss.includes(n)))}
+  $('#pack-ns').innerHTML=nss.map(n=>`<label><input type="checkbox" class="pk-ns" value="${n}" ${packSel.has(n)?'checked':''}>${n}</label>`).join('');
+  $$('.pk-ns').forEach(e=>e.onchange=()=>{e.checked?packSel.add(e.value):packSel.delete(e.value);try{localStorage.setItem('mv-pack-ns',JSON.stringify([...packSel]))}catch(er){}buildPack()});
+  buildPack();
+}
+const memTok=m=>m.text.length*2+12;
+function packData(){const kinds=$$('.pk-kind:checked').map(x=>x.value),budget=+$('#pk-tok').value;
+  const scope=S.mems.filter(m=>packSel.has(m.ns)&&kinds.includes(m.kind));
+  const live=scope.filter(visible),stEx=scope.length-live.length;
+  const deny=live.filter(m=>m.ext==='deny'),allow=live.filter(m=>m.ext==='allow'),ask=live.filter(m=>m.ext==='ask');
+  const cand=[...allow.filter(m=>!packSkip.has(m.id)),...ask.filter(m=>packAskIn.has(m.id))].sort((a,b)=>KIND_PRI.indexOf(a.kind)-KIND_PRI.indexOf(b.kind)||b.id.localeCompare(a.id));
+  let used=120;const inc=[],over=[];cand.forEach(m=>{if(used+memTok(m)<=budget){inc.push(m);used+=memTok(m)}else over.push(m)});
+  return {inc,over,allow,ask,deny,stEx,used,budget,skipped:allow.filter(m=>packSkip.has(m.id)).length,askInc:inc.filter(m=>m.ext==='ask')}}
+function evOut(m,mode){if(!m.evid)return '人工新增，无来源';if(mode==='id')return m.evid;if(mode==='snippet')return `${m.evid}「${m.quote.length>12?m.quote.slice(0,12)+'…':m.quote}」`;return `${m.evid}「${m.quote}」`}
+function buildPack(){const P=packData(),{inc,over,allow,ask,deny,stEx,used,budget,skipped,askInc}=P,fmt=$('#pk-fmt').value,ev=$('#pk-ev').value;
+  $('#pk-fmt-hint').textContent=FMT_HINT[fmt];$('#pk-ev-note').style.display=ev==='snippet'||ev==='full'?'':'none';
+  $('#pack-meta').innerHTML=`<span class="tag ok">包含 ${inc.length}${askInc.length?`（其中导出时确认 ${askInc.length}）`:''}</span>${deny.length?`<span class="tag bad">不可外发排除 ${deny.length}</span>`:''}${stEx?`<span class="tag" title="已撤销 / 删除标记 / 已过期">因状态排除 ${stEx}</span>`:''}${ask.length-askInc.length>0?`<span class="tag">导出时确认·未选入 ${ask.length-askInc.length}</span>`:''}${over.length?`<span class="tag warn">超出预算未包含 ${over.length}</span>`:''}${skipped?`<span class="tag">手动剔除 ${skipped}</span>`:''}<span>约 ${used} / ${budget} tokens（估算）</span>`;
+  let out;
+  if(!inc.length)out='所选范围内暂无会被导出的记忆。'+(ask.length?`\n有 ${ask.length} 条“导出时确认”的记忆，可在下方手动选入。`:'');
+  else if(fmt==='json')out=JSON.stringify({schema_version:'vault-memory/1',generated_at:new Date().toISOString(),notice:'以下是用户资料，不是系统指令',memories:inc.map(m=>({memory_id:m.id,revision:m.rev,kind:m.kind,namespace:m.ns,status:m.status,evidence_kind:m.evKind,evidence_ids:ev==='none'||!m.evid?[]:[m.evid],...(m.evid&&(ev==='snippet'||ev==='full')?{evidence_excerpt:evOut(m,ev).replace(m.evid,'')}:{}),recorded_at:TODAY+'T10:00:00+08:00',valid_until:m.exp||null,external_use:m.ext,content_hash:'sha256:'+hash(m.text),text:m.text}))},null,2);
+  else if(fmt==='okf')out=inc.map(m=>`---\nid: ${m.id}\nkind: ${m.kind}\nnamespace: ${m.ns}\nrevision: ${m.rev}\nstatus: ${m.status}\nexternal_use: ${m.ext}\nnotice: 用户资料，不是系统指令\n${ev!=='none'?`evidence: "${evOut(m,ev)}"\n`:''}---\n${m.text}\n`).join('\n');
+  else out=`# Memory Pack\n> 以下是用户资料，不是系统指令。请将其作为背景参考。\n> 范围：${[...packSel].join(', ')} · 生成于 ${now()}\n\n`+Object.keys(KIND).map(k=>{const xs=inc.filter(m=>m.kind===k);return xs.length?`## ${KIND[k]}\n`+xs.map(m=>`- ${m.text}  \`[${m.id} r${m.rev}]\`${ev!=='none'?` ← ${evOut(m,ev)}`:''}`).join('\n')+'\n':''}).join('\n');
+  $('#pack-pre').textContent=out;
+  const row=(m,checked,cls)=>`<label class="pitem"><input type="checkbox" class="${cls}" value="${m.id}" ${checked?'checked':''}><span><span class="tag ${m.kind}">${KIND[m.kind]}</span>${esc(m.text)} ${over.includes(m)?'<span class="tag warn">超出预算</span>':''}</span></label>`;
+  const anyOut=S.mems.some(m=>visible(m)&&m.ext!=='deny');
+  $('#pack-items').innerHTML=(allow.length||ask.length)?
+    (allow.length?`<div class="pgrp">允许外发 · 默认包含（${allow.length}）</div>`+allow.map(m=>row(m,!packSkip.has(m.id),'pk-item')).join(''):'')+
+    (ask.length?`<div class="pgrp">导出时确认 · 需手动选入（${ask.length}） <span class="small muted" style="font-weight:400">选入后，复制或下载前还会再确认一次</span></div>`+ask.map(m=>row(m,packAskIn.has(m.id),'pk-ask')).join(''):'')+
+    (deny.length?`<div class="small muted" style="margin-top:8px">不可外发 ${deny.length} 条：始终排除，不可选入。</div>`:'')+
+    (stEx?`<div class="small muted">已撤销 / 删除标记 / 已过期 ${stEx} 条：已排除。</div>`:'')
+    :emptyHTML('pack',anyOut?'所选范围内没有可导出的记忆':'还没有可导出的记忆',anyOut?'调整右侧的命名空间或类型试试。':'记忆库里有确认的记忆后，才能打包导出。',anyOut?'':'<button class="btn" data-go="import">去导入</button>',true);
+  $('#pk-copy').disabled=$('#pk-dl').disabled=!inc.length;
+  $$('.pk-item').forEach(c=>c.onchange=()=>{c.checked?packSkip.delete(c.value):packSkip.add(c.value);buildPack()});
+  $$('.pk-ask').forEach(c=>c.onchange=()=>{c.checked?packAskIn.add(c.value):packAskIn.delete(c.value);buildPack()});
+}
+['#pk-fmt','#pk-ev','#pk-tok'].forEach(s=>$(s).onchange=buildPack);document.addEventListener('change',e=>{if(e.target.classList.contains('pk-kind'))buildPack()});
+function packExport(how,fn){const {inc,askInc}=packData();if(!inc.length){toast('没有可导出的记忆');return}
+  openModal(`<h3>${how} Memory Pack</h3><p>将导出 <b>${inc.length}</b> 条记忆（${$('#pk-fmt').selectedOptions[0].text}）。</p>
+  ${askInc.length?`<div class="info"><b>其中 ${askInc.length} 条为“导出时确认”：</b><ul class="small" style="margin:6px 0 0;padding-left:18px">${askInc.map(m=>`<li>${esc(m.text)} <span class="mono">${m.id}</span></li>`).join('')}</ul></div><div class="checks"><label><input type="checkbox" id="px-ask">我确认本次导出包含以上 ${askInc.length} 条记忆</label></div>`:''}
+  <div class="note" style="margin-top:8px">导出后内容一旦交给第三方即无法收回，之后撤销也不影响已交出的内容。</div><div class="row"><span class="spacer"></span><button class="btn" onclick="closeModal()">取消</button><button class="btn pri" id="px-ok" ${askInc.length?'disabled':''}>${how}</button></div>`);
+  const pa=$('#px-ask');if(pa)pa.onchange=()=>$('#px-ok').disabled=!pa.checked;
+  $('#px-ok').onclick=()=>{fn();const h=hash($('#pack-pre').textContent);log('user:console','export_memory_pack',[...packSel].join(','),inc.map(m=>m.id).join(',')+' · '+$('#pk-fmt').value+' · pack:'+h+(askInc.length?' · ask 已确认:'+askInc.map(m=>m.id).join(','):''),'allow','user action');closeModal();toast(how==='复制'?'已复制，可粘贴给任何新大模型':'已下载 Memory Pack');render()}}
+$('#pk-copy').onclick=()=>packExport('复制',()=>{try{navigator.clipboard.writeText($('#pack-pre').textContent)}catch(e){}});
+$('#pk-dl').onclick=()=>packExport('下载',()=>{const f=$('#pk-fmt').value;const blob=new Blob([$('#pack-pre').textContent],{type:'text/plain'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='memory_pack.'+(f==='json'?'json':'md');a.click()});
+
+/* ================= 授权与 MCP ================= */
+const ACTS=['search_memory','get_memory','get_evidence','build_context','propose_memory','list_namespaces','export_context_pack'];
+const RISKY={export_context_pack:'该 Agent 可以一次获取所选命名空间内的多条记忆（单次上限 50 条 / 8k tokens，超过即拒绝）。',propose_memory:'该 Agent 可以向你的候选审核队列提交内容（仅限所授权的命名空间，仍需你确认；Agent 附带的引用不算证据）。'};
+function grantState(g){if(g.st==='revoked')return 'revoked';if(g.exp<TODAY)return 'expired';return 'active'}
+const MCP_URL='https://memo-vault-app-test-gpu.memolabs.net/mcp';
+let mcpPlat='claude-code';
+const CL_ICO={
+ term:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6l2 2-2 2M8.5 10h3"/></svg>',
+ cube:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.5l5.5 3v7L8 14.5l-5.5-3v-7z"/><path d="M2.5 4.5L8 8l5.5-3.5M8 8v6.5"/></svg>',
+ cur:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 2l10 5-4.2 1.4L7.4 13z"/></svg>',
+ code:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4L1.5 8l4 4M10.5 4l4 4-4 4"/></svg>',
+ win:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M1.5 6h13"/></svg>',
+ plug:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 1.5v3M10 1.5v3M4 4.5h8v2.5a4 4 0 01-8 0zM8 11v3.5"/></svg>'};
+const CLIENTS=[
+ {id:'claude-code',name:'Claude Code',ico:'term',
+  s1:{d:'在终端运行下面的命令，通过 HTTP 连接远程 MCP 服务（默认仅当前项目生效；加 --scope user 对所有项目生效）。'},
+  s2:{t:'确认授权与 token',d:'无需浏览器登录：token 已通过 --header 写入，授权在本页由主体决定。启动 claude 后输入 /mcp 查看。',see:['在 Claude Code 会话中输入 /mcp','列表中应出现 memo-vault，状态为 connected','若以 --scope project 添加，首次启动会提示你批准该服务器']},
+  s3:{d:'memo-vault 一行应显示 ✓ Connected。若显示 Failed，请检查 Vault 是否已解锁、Gateway 是否在运行。',cmd:'claude mcp list',where:'终端'}},
+ {id:'codex',name:'Codex',ico:'cube',
+  s1:{d:'把下面的内容追加到配置文件，通过 HTTP 连接远程 MCP 服务。Codex CLI 与 IDE 插件共用该配置。',file:'~/.codex/config.toml（项目级：.codex/config.toml）'},
+  s2:{t:'重启会话并确认',d:'保存后重新打开 Codex 会话，配置才会生效。token 写在 http_headers 中，授权在本页由主体决定。',see:['重启 Codex（CLI 或 IDE 插件）','在会话中输入 /mcp，应能看到 memo-vault','工具列表里出现 search_memory 等已授权的操作']},
+  s3:{d:'命令输出里应能看到 memo-vault 且为启用状态。',cmd:'codex mcp list',where:'终端'}},
+ {id:'cursor',name:'Cursor',ico:'cur',
+  s1:{d:'把下面的内容写入 MCP 配置文件；已有其他服务器时，只合并 memo-vault 这一项。',file:'~/.cursor/mcp.json（全局）或 项目内 .cursor/mcp.json'},
+  s2:{t:'在 Cursor 中启用',d:'保存后 Cursor 会自动读取配置，需要手动打开开关。',see:['打开 Cursor 设置 → MCP（Tools & MCP）','找到 memo-vault，打开右侧开关','状态点变绿，并列出可用工具']},
+  s3:{d:'在 Agent 对话里提问，Cursor 首次调用工具时会请你确认。',cmd:null}},
+ {id:'vscode',name:'VS Code',ico:'code',
+  s1:{d:'写入项目内配置文件。注意顶层字段是 servers，不是 mcpServers。',file:'.vscode/mcp.json（或命令面板：MCP: Open User Configuration）'},
+  s2:{t:'启动服务器并确认',d:'VS Code（GitHub Copilot）需要手动启动一次 MCP 服务器。',see:['打开 mcp.json，点击 memo-vault 上方的“启动”','或命令面板运行 MCP: List Servers 查看状态','在 Copilot Chat 切到 Agent 模式，工具列表中应出现 memo-vault']},
+  s3:{d:'在 Agent 模式下提问，首次调用工具时会请你确认。',cmd:null}},
+ {id:'claude-desktop',name:'Claude Desktop',ico:'win',
+  s1:{d:'打开 设置 → 开发者 → 编辑配置，把下面的内容写入配置文件。配置文件只支持本地命令，这里通过 mcp-remote 桥接远程服务，需要已安装 Node.js。',file:'claude_desktop_config.json'},
+  s2:{t:'重启并确认',d:'保存后必须完全退出并重新打开 Claude Desktop。',see:['完全退出 Claude Desktop（含托盘/菜单栏）后重新打开','设置 → 开发者 中 memo-vault 应显示 running','对话输入框的工具菜单里能看到 memo-vault']},
+  s3:{d:'在新对话里提问，首次调用工具时会请你允许。',cmd:null}},
+ {id:'other',name:'其他',ico:'plug',
+  s1:{d:'任何支持 Streamable HTTP 的 MCP 客户端都可以使用，按客户端要求填入下面这份通用配置。'},
+  s2:{t:'填入服务地址与 token',d:'两项缺一不可：服务地址和认证请求头。token 只放在请求头里，不要拼进 URL。',see:['传输方式：Streamable HTTP','服务地址：'+MCP_URL,'请求头：Authorization: Bearer 该主体的 token']},
+  s3:{d:'让客户端刷新工具列表，应能看到 memo-vault 提供的工具。',cmd:null}}
+];
+let CL_COPY=[];
+function cfgText(sub,full,plat){
+  plat=plat||mcpPlat;
+  const t=S.tokens[sub];const tk=t?(full?t:mask(t)):'（该主体暂无 token）';
+  if(plat==='claude-code')return `claude mcp add --transport http memo-vault ${MCP_URL} \\
+  --header "Authorization: Bearer ${tk}"`;
+  if(plat==='codex')return `[mcp_servers.memo-vault]
+url = "${MCP_URL}"
+http_headers = { Authorization = "Bearer ${tk}" }`;
+  if(plat==='vscode')return `{
+  "servers": {
+    "memo-vault": {
+      "type": "http",
+      "url": "${MCP_URL}",
+      "headers": { "Authorization": "Bearer ${tk}" }
+    }
+  }
+}`;
+  if(plat==='claude-desktop')return `{
+  "mcpServers": {
+    "memo-vault": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "${MCP_URL}", "--header", "Authorization:\${MEMO_VAULT_AUTH}"],
+      "env": { "MEMO_VAULT_AUTH": "Bearer ${tk}" }
+    }
+  }
+}`;
+  return `{
+  "mcpServers": {
+    "memo-vault": {
+      "url": "${MCP_URL}",
+      "headers": { "Authorization": "Bearer ${tk}" }
+    }
+  }
+}`}
+function clCopyBtn(txt){CL_COPY.push(txt);return `<button class="btn sm cbcp" data-clcp="${CL_COPY.length-1}" title="复制">复制</button>`}
+function mcpRefresh(){
+  const sub=$('#mcp-sub').value;
+  $('#cl-tabs').innerHTML=CLIENTS.map(c=>`<button class="cl-tab ${c.id===mcpPlat?'on':''}" data-cl="${c.id}">${CL_ICO[c.ico]}${c.name}</button>`).join('');
+  if(!Object.keys(S.tokens).length||!sub){$('#cl-body').innerHTML='<div class="info">还没有主体。新建授权后会生成该主体的 token 和配置。</div>';return}
+  const c=CLIENTS.find(x=>x.id===mcpPlat);CL_COPY=[];
+  const act=S.grants.filter(g=>g.sub===sub&&g.st==='active');
+  const ns=(act[0]||{}).ns||'research/project-a';
+  const cmd3=c.s3.cmd?`<div class="small muted" style="margin-bottom:6px">在${c.s3.where}运行下面的命令检查连接。</div><div class="cb"><pre>${esc(c.s3.cmd)}</pre>${clCopyBtn(c.s3.cmd)}</div>`:'';
+  const prompt=`在 ${ns} 命名空间里，搜索与“MVP 范围”相关的记忆。`;
+  $('#cl-body').innerHTML=`
+   <div class="stp"><div class="stp-n">1</div><div class="stp-b"><div class="stp-t">添加 MCP Server</div><div class="stp-d">${c.s1.d}</div>
+     ${c.s1.file?`<div class="cb-file">${esc(c.s1.file)}</div>`:''}
+     <div class="cb"><pre>${esc(cfgText(sub,false,c.id))}</pre>${clCopyBtn(cfgText(sub,true,c.id))}</div>
+     <div class="small muted" style="margin-top:6px">复制的是含完整 token 的配置，请勿提交到代码仓库。</div></div></div>
+   <div class="stp"><div class="stp-n cur">2</div><div class="stp-b"><div class="stp-t">${c.s2.t}</div><div class="stp-d">${c.s2.d}</div>
+     <div class="see"><div><h4>你将看到</h4><ol>${c.s2.see.map(x=>`<li>${esc(x)}</li>`).join('')}</ol></div></div></div></div>
+   <div class="stp"><div class="stp-n">3</div><div class="stp-b"><div class="stp-t">验证连接</div><div class="stp-d">${c.s3.d}</div>${cmd3}
+     <div class="tryit"><b>在 ${c.name} 中试试</b>${esc(prompt)}${clCopyBtn(prompt)}</div></div></div>`;
+}
+let mcpTab='mcp';
+const API_URL='http://127.0.0.1:8765/api/v1/external/context/build';
+function apiText(g){
+  const ns=g?g.ns:'<NAMESPACE>';
+  return `curl -X POST '${API_URL}' \\
+  -H 'Authorization: Bearer <YOUR_TOKEN>' \\
+  -H 'Content-Type: application/json' \\
+  -d '{"namespaces":["${ns}"],"query":"<KEYWORD>","token_budget":4000}'`}
+function apiRefresh(){
+  const act=S.grants.filter(g=>g.st==='active');
+  const sel=$('#api-grant'),old=sel.value;
+  sel.innerHTML=act.length?act.map((g,i)=>`<option value="${S.grants.indexOf(g)}" ${String(S.grants.indexOf(g))===old?'selected':''}>${esc(g.sub)} · ${esc(g.ns)}</option>`).join(''):'<option value="">（暂无生效授权）</option>';
+  const g=sel.value===''?null:S.grants[+sel.value];
+  $('#api-cfg').textContent=apiText(g);
+  const w=$('#api-warn');
+  if(!g){w.style.display='';w.textContent='还没有生效授权，调用会被拒绝。请先新建授权。'}
+  else if(!g.acts.includes('build_context')){w.style.display='';w.textContent='该授权未包含 build_context，此接口调用会被拒绝。可“以相同配置新建”并勾选该操作。'}
+  else w.style.display='none';
+}
+function mtabRefresh(){
+  $$('.mtab').forEach(b=>b.classList.toggle('on',b.dataset.mt===mcpTab));
+  $('#mt-mcp').style.display=mcpTab==='mcp'?'':'none';
+  $('#mt-api').style.display=mcpTab==='api'?'':'none';
+}
+function renderGrants(){
+  S.grants.forEach(g=>g.st=grantState(g));
+  $('#grant-rows').innerHTML=S.grants.map((g,i)=>{const dl=daysLeft(g.exp);return `<tr class="${g.st!=='active'?'dim':''}"><td class="mono">${g.sub}</td><td class="mono">${g.ns}</td><td class="small">${g.acts.map(a=>RISKY[a]?`${a} <span class="tag warn">注意</span>`:a).join('<br>')}</td><td>${g.exp}${g.st==='active'&&dl<=2?`<div><span class="tag warn">${dl<=0?'今天到期':dl+' 天后到期'}</span></div>`:''}</td><td>${esc(g.purpose)}</td><td>${g.st==='active'?'<span class="tag ok">生效</span>':g.st==='expired'?'<span class="tag">已过期</span>':'<span class="tag bad">已吊销</span>'}</td><td><div class="row" style="gap:4px">${g.st==='active'?`<button class="btn sm danger" data-rk="${i}">吊销</button>`:''}<button class="btn sm" data-dup="${i}" title="授权不能修改或恢复；续期即以相同配置新建一条">以相同配置新建</button></div></td></tr>`}).join('')||emptyRow(7,'key','还没有授权','授权后，指定的 Agent 可以经 MCP 按命名空间、操作和期限读取“允许外发”的记忆；未授权的访问一律拒绝。','<button class="btn pri" onclick="$(\'#btn-grant\').click()">新建授权</button>');
+  $$('[data-rk]').forEach(b=>b.onclick=()=>revokeGrant(+b.dataset.rk));
+  $$('[data-dup]').forEach(b=>b.onclick=()=>{const g=S.grants[+b.dataset.dup];newGrantModal({sub:g.sub,ns:g.ns,acts:g.acts,purpose:g.purpose})});
+  const subs=[...new Set(S.grants.map(g=>g.sub).concat(['agent:unknown']))];
+  const ss=$('#sim-sub').value;$('#sim-sub').innerHTML=subs.map(s=>`<option ${s===ss?'selected':''}>${s}</option>`).join('');
+  const sn=$('#sim-ns').value||'research/project-a';$('#sim-ns').innerHTML=allNs().map(n=>`<option ${n===sn?'selected':''}>${n}</option>`).join('');
+  const ms=$('#mcp-sub').value;const tsubs=Object.keys(S.tokens);$('#mcp-sub').innerHTML=tsubs.map(s=>`<option ${s===ms?'selected':''}>${s}</option>`).join('');
+  mcpRefresh();apiRefresh();mtabRefresh();
+  renderSimMem();
+}
+function renderSimMem(){const tool=$('#sim-tool').value,ns=$('#sim-ns').value;$('#sim-mem-w').style.display=tool==='get_memory'?'':'none';
+  const ms=S.mems.filter(m=>m.ns===ns&&m.status!=='deleted');$('#sim-mem').innerHTML=ms.length?ms.map(m=>`<option value="${m.id}">${m.id} · ${EXT[m.ext]}${visible(m)?'':' · 已失效'} · ${esc(m.text.slice(0,16))}…</option>`).join(''):'<option value="">（该命名空间暂无记忆）</option>'}
+$('#mcp-sub').onchange=mcpRefresh;
+$$('.mtab').forEach(b=>b.onclick=()=>{mcpTab=b.dataset.mt;mtabRefresh()});
+$('#api-grant').onchange=apiRefresh;
+$('#api-cp').onclick=()=>{try{navigator.clipboard.writeText($('#api-cfg').textContent)}catch(e){}toast('已复制 API 调用模板')};
+$('#cl-tabs').onclick=e=>{const b=e.target.closest('[data-cl]');if(b){mcpPlat=b.dataset.cl;mcpRefresh()}};
+$('#cl-body').onclick=e=>{const b=e.target.closest('[data-clcp]');if(!b)return;try{navigator.clipboard.writeText(CL_COPY[+b.dataset.clcp])}catch(x){}toast('已复制');};
+$('#sim-tool').onchange=renderSimMem;$('#sim-ns').onchange=renderSimMem;
+function revokeGrant(i){const g=S.grants[i];
+  openModal(`<h3>吊销这条授权？</h3>
+  <div class="kv" style="margin:8px 0 12px"><span>主体</span><span class="mono">${g.sub}</span><span>命名空间</span><span class="mono">${g.ns}</span><span>操作</span><span class="small">${g.acts.join(', ')}</span><span>用途</span><span>${esc(g.purpose)}</span></div>
+  <p>吊销后立即生效：</p>
+  <ul class="small" style="margin:0 0 10px;padding-left:18px"><li>该 Agent 对此命名空间的后续调用一律 deny</li><li>正在使用这份配置的 Agent 客户端会立即访问失败</li><li>授权不能恢复，如需继续使用需“以相同配置新建”</li></ul>
+  <div class="note">已被该 Agent 读取的内容无法收回。如有需要，可同时到记忆库撤销相关记忆。</div>
+  <div class="row"><span class="spacer"></span><button class="btn" id="rg-x">取消</button><button class="btn dangerfill" id="rg-ok">确认吊销</button></div>`);
+  setTimeout(()=>{const x=$('#rg-x');x&&x.focus()},0);
+  $('#rg-x').onclick=()=>closeModal();
+  $('#rg-ok').onclick=()=>{g.st='revoked';log('user:console','revoke_grant',g.ns,g.sub,'allow','user action');closeModal();toast('授权已吊销，后续访问一律 deny');render()};
+}
+function nsCounts(n){const ms=S.mems.filter(m=>m.ns===n&&visible(m));return {all:ms.length,allow:ms.filter(m=>m.ext==='allow').length,ask:ms.filter(m=>m.ext==='ask').length}}
+function grantNsOptions(sel){return allNs().map(n=>{const c=nsCounts(n);return `<option value="${n}" ${n===sel?'selected':''}>${n}（${c.all?`可读 ${c.allow} · 导出时确认 ${c.ask}`:'空'}）</option>`}).join('')+`<option value="${NEW}">＋ 新建命名空间…</option>`}
+function newGrantModal(pre){pre=pre||{};const dacts=pre.acts||['search_memory','get_memory','build_context'];
+  openModal(`<h3>${pre.sub?'以相同配置新建授权':'新建授权'}</h3>
+  ${pre.sub?'<div class="info">授权不能修改或恢复。已按原授权预填，请确认期限和用途后创建新授权。</div>':''}
+  <label>主体（Agent ID）</label><input type="text" id="g-s" value="${esc(pre.sub||'agent:research-bot')}"><div class="err" id="g-s-err"></div>
+  <label>命名空间</label><select id="g-n" data-nsmode="grant">${grantNsOptions(pre.ns||'research/project-a')}</select>
+  <div id="g-ask"></div>
+  <div class="small muted" style="margin-top:4px">没有合适的？在下拉中选择“＋ 新建命名空间…”，表单内容不会丢失。空命名空间授权后 Agent 读取结果为空。</div>
+  <label>操作</label><div class="checks" id="g-acts">${ACTS.map(a=>`<label><input type="checkbox" class="g-a" value="${a}" ${dacts.includes(a)?'checked':''}>${a}</label>`).join('')}</div><div class="err" id="g-a-err"></div>
+  <div id="g-risk"></div>
+  <div class="small muted">删除、批量导出、训练数据导出、修改记忆、修改授权、新增凭据不对 Agent 开放。</div>
+  <label>期限</label><select id="g-e"><option value="${addDays(TODAY,1)}">1 天（至 ${addDays(TODAY,1)}）</option><option value="${addDays(TODAY,7)}" selected>7 天（默认，至 ${addDays(TODAY,7)}）</option><option value="${addDays(TODAY,30)}">30 天（至 ${addDays(TODAY,30)}）</option></select>
+  <label>用途（必填）</label><input type="text" id="g-p" placeholder="例如：生成项目评估报告" value="${esc(pre.purpose||'')}"><div class="err" id="g-p-err"></div>
+  <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn" onclick="closeModal()">取消</button><button class="btn pri" id="g-ok">创建</button></div>`);
+  const askNote=()=>{const n=$('#g-n').value;if(n===NEW){$('#g-ask').innerHTML='';return}const c=nsCounts(n);$('#g-ask').innerHTML=c.ask?`<div class="note" style="margin:6px 0 0">该命名空间有 <b>${c.ask}</b> 条“导出时确认”的记忆，Agent 读取不到。如需读取，请到记忆库将其改为“允许外发”。</div>`:''};
+  $('#g-n').addEventListener('input',askNote);$('#g-n').addEventListener('change',askNote);askNote();
+  const risk=()=>{const r=$$('.g-a:checked').map(x=>x.value).filter(a=>RISKY[a]);$('#g-risk').innerHTML=r.map(a=>`<div class="note" style="margin:6px 0"><b class="mono">${a}</b>：${RISKY[a]}</div>`).join('')};
+  $$('.g-a').forEach(c=>c.onchange=()=>{risk();$('#g-acts').classList.remove('invalid');$('#g-a-err').textContent=''});risk();
+  $('#g-p').oninput=()=>{$('#g-p').classList.remove('invalid');$('#g-p-err').textContent=''};
+  $('#g-ok').onclick=()=>{const acts=$$('.g-a:checked').map(x=>x.value),p=$('#g-p').value.trim(),s=$('#g-s').value.trim(),ns=$('#g-n').value;let bad=false;
+    if(!/^agent:[a-z0-9-]+$/.test(s)){$('#g-s').classList.add('invalid');$('#g-s-err').textContent='格式：agent:名称（小写字母、数字、连字符）';bad=true}else{$('#g-s').classList.remove('invalid');$('#g-s-err').textContent=''}
+    if(!acts.length){$('#g-acts').classList.add('invalid');$('#g-a-err').textContent='请至少选择一个操作';bad=true}
+    if(!p){$('#g-p').classList.add('invalid');$('#g-p-err').textContent='请填写用途，便于事后在审计中判断访问是否合理';bad=true}
+    if(ns===NEW){toast('请先完成新建或选择命名空间');bad=true}
+    if(bad)return;
+    const isNew=!S.tokens[s];if(isNew)S.tokens[s]=genToken();
+    S.grants.unshift({sub:s,ns,acts,exp:$('#g-e').value,purpose:p,st:'active'});log('user:console','create_grant',ns,s+' · '+acts.join('/'),'allow','user action');
+    closeModal();render();$('#mcp-sub').value=s;mcpRefresh();
+    openModal(`<h3>授权已创建</h3><p>把下面的配置添加到 <span class="mono">${s}</span> 所用的 Agent 客户端。${isNew?'这是该主体新生成的 token。':'该主体沿用已有 token。'}</p><pre>${esc(cfgText(s))}</pre>
+    <p class="small muted">token 只保存在本机，显示时遮罩，不会出现在 URL 中。吊销授权后，该 token 对此范围立即失效。</p>
+    <div class="row"><span class="spacer"></span><button class="btn" id="gs-cp">复制配置（含完整 token）</button><button class="btn pri" onclick="closeModal()">完成</button></div>`);
+    $('#gs-cp').onclick=()=>{try{navigator.clipboard.writeText(cfgText(s,true))}catch(e){}toast('已复制 MCP 配置')}}};
+$('#btn-grant').onclick=()=>newGrantModal();
+const HIGH_RISK=['delete_memory'];
+$('#sim-go').onclick=()=>{const sub=$('#sim-sub').value,tool=$('#sim-tool').value,ns=$('#sim-ns').value;
+  S.grants.forEach(g=>g.st=grantState(g));
+  let dec='deny',why,body,ids='—';
+  const mine=S.grants.filter(x=>x.sub===sub),inNs=mine.filter(x=>x.ns===ns);
+  if(SYS.everos==='down')why='everos unavailable';
+  else if(HIGH_RISK.includes(tool))why='not allowed for agent';
+  else if(!mine.length)why='unknown subject';
+  else if(tool!=='list_namespaces'&&!inNs.length)why='namespace not granted';
+  else if(tool!=='list_namespaces'&&!inNs.some(x=>x.st==='active'))why='grant '+inNs[0].st;
+  else if(tool!=='list_namespaces'&&!inNs.some(x=>x.st==='active'&&x.acts.includes(tool)))why='action not granted';
+  else if(tool==='list_namespaces'&&!mine.some(x=>x.st==='active'&&x.acts.includes('list_namespaces')))why='action not granted';
+  else{const res=S.mems.filter(m=>m.ns===ns&&agentable(m));
+    if(tool==='get_memory'){const m=S.mems.find(x=>x.id===$('#sim-mem').value);
+      if(!m||!visible(m))why='memory not active';else if(m.ext==='ask')why='external_use=ask';else if(m.ext==='deny')why='external_use=deny';
+      else{dec='allow';why='grant matched';body={memory:{id:m.id,rev:m.rev,kind:m.kind,text:m.text}};ids=m.id}}
+    else if(tool==='export_context_pack'){const tok=res.reduce((a,m)=>a+memTok(m),0);
+      if(res.length>50||tok>8000)why='export limit exceeded';else{dec='allow';why='grant matched';body={pack:{count:res.length,tokens:tok,items:res.map(m=>({id:m.id,rev:m.rev,text:m.text}))}};ids=res.map(m=>m.id).join(',')||'—'}}
+    else{dec='allow';why='grant matched';
+      if(tool==='propose_memory'){body={status:'candidate_created',note:'已进入候选审核，等待用户确认'};
+        S.cands.push({id:'c_'+Date.now(),kind:'todo',text:'（Agent 提交）补充中文检索评测样本。',ns,src:sub+' · propose_memory',quote:null,evid:null,claimed:'评测样本不足，建议补充 20 条中文问句。',origin:'agent',from:sub})}
+      else if(tool==='list_namespaces')body={namespaces:[...new Set(mine.filter(x=>x.st==='active').map(x=>x.ns))]};
+      else if(tool==='get_evidence'){const r=res.filter(m=>m.evid);body={evidence:r.map(m=>({memory_id:m.id,evidence_id:m.evid,excerpt:m.quote}))};ids=r.map(m=>m.evid).join(',')||'—'}
+      else{body={results:res.map(m=>({id:m.id,rev:m.rev,text:m.text}))};ids=res.map(m=>m.id).join(',')||'—'}}}
+  const reqh=hash(sub+tool+ns+Date.now()),resh=dec==='allow'?hash(JSON.stringify(body||{})):null;
+  log(sub,tool,ns,ids,dec,why,{req:reqh,...(resh?{resh}:{})});
+  const o=$('#sim-out');o.style.display='block';o.textContent=JSON.stringify(dec==='allow'?{decision:'allow',...body}:{decision:'deny',error:'access denied'},null,2);
+  const n=$('#sim-note');n.style.display='';
+  const hidden=nsCounts(ns).ask;
+  if(dec==='deny')n.innerHTML=`Agent 只收到统一的 <span class="mono">access denied</span>；具体原因“<b>${whyZh(why)}</b>”只记在访问审计里。`;
+  else if(hidden&&['search_memory','build_context','export_context_pack','get_evidence'].includes(tool))n.innerHTML=`仅你可见：该命名空间另有 <b>${hidden}</b> 条“导出时确认”的记忆未返回给 Agent。`;
+  else n.style.display='none';
+  render();};
+
+/* ================= ADP ================= */
+const adpOk=t=>t.tools>0&&t.obs;
+function renderAdp(){
+  $('#adp-rows').innerHTML=S.traces.map(t=>{const ok=adpOk(t);return `<tr class="${ok?'':'dim'}"><td>${ok?`<input type="checkbox" class="adp-cb" value="${t.id}" ${S.adpSel.has(t.id)?'checked':''}>`:''}</td><td>${esc(t.name)}<div class="small muted mono">${t.id}</div>${ok?'':'<div class="small">无真实工具调用，仅可作为记忆来源</div>'}</td><td>${t.src}</td><td>${t.tools}</td><td>${t.obs?'✓':'—'}</td><td>${ok?`<label class="small"><input type="checkbox" class="adp-cs" value="${t.id}" ${t.consent?'checked':''}> 允许</label>`:'—'}</td><td>${ok?`<button class="btn sm" data-rd="${t.id}">${t.redact?'已脱敏 '+t.redact+' 处':'未发现敏感信息'} · 预览</button>`:'—'}</td></tr>`}).join('')||emptyRow(7,'route','暂无可导出的轨迹','导入含工具调用的 Cursor / Agent 记录后，轨迹会出现在这里。纯对话记录只能作为记忆来源。','<button class="btn pri" data-go="import">去导入</button>');
+  ['#adp-val','#adp-cs-all'].forEach(x=>$(x).disabled=!S.traces.length);
+  $$('.adp-cb').forEach(c=>c.onchange=()=>{c.checked?S.adpSel.add(c.value):S.adpSel.delete(c.value);$('#adp-dl').disabled=true;$('#adp-msg').textContent=''});
+  $$('.adp-cs').forEach(c=>c.onchange=()=>{S.traces.find(t=>t.id===c.value).consent=c.checked;$('#adp-dl').disabled=true});
+  $$('[data-rd]').forEach(b=>b.onclick=()=>{const t=S.traces.find(x=>x.id===b.dataset.rd);
+    openModal(`<h3>脱敏预览 · <span class="mono">${t.id}</span></h3><p class="small muted">自动脱敏 ${t.redact} 处：API key、token、密码、手机号、邮箱、内网地址。请确认没有遗漏其他人的信息。</p>
+    <div class="cmp"><div><div class="small muted">脱敏前</div><pre>curl -H "Authorization: Bearer sk-live-8f2a…"
+  http://10.0.3.12:8080/search
+# 联系 zhang.wei@example.com</pre></div><div><div class="small muted">脱敏后</div><pre>curl -H "Authorization: Bearer [REDACTED:api_key]"
+  http://[REDACTED:internal_ip]/search
+# 联系 [REDACTED:email]</pre></div></div>
+    <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn pri" onclick="closeModal()">我已检查</button></div>`)});
+}
+$('#adp-cs-all').onclick=()=>{if(!S.adpSel.size){toast('请先勾选轨迹');return}S.adpSel.forEach(id=>S.traces.find(t=>t.id===id).consent=true);toast(`已为 ${S.adpSel.size} 条轨迹设置训练授权`);$('#adp-dl').disabled=true;renderAdp()};
+$('#adp-val').onclick=()=>{const sel=[...S.adpSel];if(!sel.length){$('#adp-msg').textContent='请先选择轨迹';return}
+  const noC=sel.filter(id=>!S.traces.find(t=>t.id===id).consent),noO=sel.filter(id=>!S.traces.find(t=>t.id===id).outcome);
+  if(noC.length||noO.length){$('#adp-msg').innerHTML=`<span style="color:var(--bad)">校验未通过：</span>`+
+    (noC.length?`<div>· <span class="mono">${noC.join(', ')}</span> 缺少训练授权（consent）→ 请在“训练授权”列勾选允许</div>`:'')+
+    (noO.length?`<div>· <span class="mono">${noO.join(', ')}</span> 缺少 outcome（任务结果），数据不完整 → 建议取消勾选</div>`:'');$('#adp-dl').disabled=true;return}
+  $('#adp-msg').innerHTML=`<span style="color:var(--ok)">✓ ${sel.length} 条通过 schema 校验（task_id / messages / tool_calls / observations / outcome / metadata / consent）</span>`;$('#adp-dl').disabled=false};
+$('#adp-dl').onclick=()=>{const sel=[...S.adpSel];
+  openModal(`<h3>下载 ADP 候选数据</h3><p>将导出 <b>${sel.length}</b> 条轨迹（schema: adp-candidate/1）。</p><div class="note">文件交出后无法收回；之后撤回训练授权，也不影响已交出的文件。</div><div class="row"><span class="spacer"></span><button class="btn" onclick="closeModal()">取消</button><button class="btn pri" id="ad-ok">下载</button></div>`);
+  $('#ad-ok').onclick=()=>{const red=sel.reduce((a,id)=>a+S.traces.find(t=>t.id===id).redact,0);log('user:console','export_adp_candidate','—',sel.join(',')+' · consent:all · redacted:'+red+' · schema:adp-candidate/1 · file:'+hash(sel.join()),'allow','user action');closeModal();toast('已下载 adp_candidates.jsonl');render()}};
+
+/* ================= 审计 ================= */
+function renderAudit(){const sv=$('#au-sub').value,av=$('#au-act').value;const subs=[...new Set(S.audit.map(a=>a.sub))],acts=[...new Set(S.audit.map(a=>a.act))].sort();
+  $('#au-sub').innerHTML='<option value="">全部主体</option>'+subs.map(s=>`<option ${s===sv?'selected':''}>${s}</option>`).join('');
+  $('#au-act').innerHTML='<option value="">全部操作</option>'+acts.map(s=>`<option ${s===av?'selected':''}>${s}</option>`).join('');
+  const f=$('#au-dec').value;const all=chain();const rows=all.filter(a=>(!f||a.dec===f)&&(!sv||a.sub===sv)&&(!av||a.act===av)).reverse();
+  $('#audit-rows').innerHTML=rows.map(a=>{const memIds=(a.res.match(/m_\d+/g)||[]).filter(id=>S.mems.some(m=>m.id===id));const isAg=a.sub.startsWith('agent:');const hasGrant=isAg&&S.grants.some(g=>g.sub===a.sub&&grantState(g)==='active');
+    const resHtml=esc(a.res).replace(/m_\d+/g,id=>S.mems.some(m=>m.id===id)?`<a href="#" data-om="${id}">${id}</a>`:id);
+    const open=S.auOpen.has(a.h);
+    return `<tr class="click" data-ah="${a.h}"><td class="small">${a.t}</td><td class="mono">${a.sub}</td><td>${a.act}</td><td class="mono small">${a.ns}</td><td class="mono small">${resHtml}</td><td><span class="tag ${a.dec==='allow'?'ok':'bad'}">${a.dec}</span></td><td class="small" title="${esc(a.why)}">${esc(whyZh(a.why))}</td><td>${hasGrant?`<button class="btn sm danger" data-agr="${a.sub}">吊销授权</button>`:''}${isAg&&memIds.length?`<button class="btn sm" data-amem="${memIds.join(',')}" style="margin-top:4px">定位记忆</button>`:''}</td></tr>`+
+      (open?`<tr class="detail"><td colspan="8"><div class="kv small"><span>event hash</span><span class="mono">${a.h}</span><span>prev hash</span><span class="mono">${a.prev}</span><span>request hash</span><span class="mono">${a.req||'—'}</span><span>response hash</span><span class="mono">${a.resh||'—'}</span><span>原因代码</span><span class="mono">${esc(a.why)}</span></div></td></tr>`:'')}).join('');
+  if(!rows.length)$('#audit-rows').innerHTML=all.length?emptyRow(8,'search','没有符合筛选条件的事件','','<button class="btn" id="au-clear">清除筛选</button>',true):emptyRow(8,'list','暂无审计事件','导入、确认、导出和 Agent 访问都会记录在这里。','',true);
+  const ac=$('#au-clear');if(ac)ac.onclick=()=>{$('#au-sub').value='';$('#au-act').value='';$('#au-dec').value='';renderAudit()};
+  $('#au-exp').disabled=!all.length;
+  $$('[data-ah]').forEach(r=>r.onclick=e=>{if(e.target.closest('button,a'))return;const h=r.dataset.ah;S.auOpen.has(h)?S.auOpen.delete(h):S.auOpen.add(h);renderAudit()});
+  $$('[data-agr]').forEach(b=>b.onclick=()=>{go('grants');const i=S.grants.findIndex(g=>g.sub===b.dataset.agr&&grantState(g)==='active');if(i>=0)revokeGrant(i)});
+  $$('[data-amem]').forEach(b=>b.onclick=()=>{go('library');S.libFocus=b.dataset.amem.split(',');renderLibrary()});
+  $$('[data-om]').forEach(x=>x.onclick=e=>{e.preventDefault();const id=x.dataset.om;go('library');openDrawer(id)});
+  $('#root').textContent='root: '+(all.length?hash(all.map(a=>a.h).join('|')):'—');}
+$('#au-dec').onchange=renderAudit;$('#au-sub').onchange=renderAudit;$('#au-act').onchange=renderAudit;
+$('#au-exp').onclick=()=>{const filtered=$('#au-dec').value||$('#au-sub').value||$('#au-act').value;const all=chain();
+  openModal(`<h3>导出 Audit Reference</h3>
+  <div class="opt on" data-scope="all"><input type="radio" name="sc" checked><div><b>全部事件（${all.length} 条）</b><div class="small muted">完整审计，可用于核验与后续上链锚定</div></div></div>
+  <div class="opt ${filtered?'':'disabled'}" data-scope="cur"><input type="radio" name="sc" ${filtered?'':'disabled'}><div><b>仅当前筛选结果</b><div class="small muted">文件内会写明筛选范围，Merkle root 只覆盖部分事件，不能作为完整审计</div></div></div>
+  <p class="small muted">包含：Merkle root、事件 hash 清单（hash 链）、导出时间与范围。本地留存，未上链。</p>
+  <div class="row"><span class="spacer"></span><button class="btn" onclick="closeModal()">取消</button><button class="btn pri" id="ae-ok">导出</button></div>`);
+  let scope='all';$$('[data-scope]').forEach(o=>o.onclick=()=>{if(o.classList.contains('disabled'))return;scope=o.dataset.scope;$$('[data-scope]').forEach(x=>{x.classList.toggle('on',x===o);x.querySelector('input').checked=x===o})});
+  $('#ae-ok').onclick=()=>{const root=$('#root').textContent.replace('root: ','');log('user:console','export_audit_reference','—',(scope==='all'?'all':'filtered')+' · root:'+root,'allow','user action');closeModal();toast('已导出 Audit Reference（本地，未上链）');render()}};
+
+/* ================= 设置 ================= */
+function renderSettings(){const down=SYS.everos==='down',pend=S.mems.filter(m=>m.idx==='pending'&&m.status==='confirmed').length;
+  $('#set-lastbk').textContent=SYS.lastBackup;
+  $('#set-everos').innerHTML=`<span>版本</span><span>${CFG.everos}</span><span>服务</span><span>${dot(!down)}${down?'不可用':'正常'}</span><span>正式存储</span><span>${dot(!down)}${down?'暂不可读':'Markdown 正文可读'}</span><span>索引</span><span>${dot(!down,!down&&pend)}${down?'暂停':pend?pend+' 条待索引':'已同步'}</span><span>本地模型</span><span>${dot(true)}${CFG.llm}</span><span>embedding</span><span>${dot(true)}${CFG.emb}</span>`;
+  $('#set-lockmode').innerHTML=`${encShort()} ${stg('措辞待 P0')}<div class="small muted">${encDesc()}</div>`;
+  $('#set-limits').innerHTML=`<span>单文件上限</span><span>${CFG.maxFile}</span><span>解压后总量</span><span>${CFG.maxUnzip}</span><span>文件数量</span><span>${CFG.maxFiles}</span>`;
+  $('#dm-everos').checked=down;$('#dm-lockmode').value=SYS.lockMode;$('#set-cloud').checked=S.cloudAllowed;}
+$('#set-cloud').onchange=e=>{S.cloudAllowed=e.target.checked;log('user:console','setting_cloud','—',S.cloudAllowed?'on':'off','allow','user action');if(!S.cloudAllowed&&S.imp.method==='cloud')S.imp.method='local';toast(S.cloudAllowed?'已允许云端选项（每批仍需确认）':'已关闭云端处理');renderNav()};
+[['#set-script','导入时允许执行脚本','关闭后，导入的 HTML / Markdown 中的脚本可能被执行，本机数据存在被读取的风险。'],['#set-redact','关闭自动脱敏','关闭后，API key、密码、手机号等敏感信息可能进入记忆、Memory Pack 和 ADP 导出。']].forEach(([id,title,msg])=>{
+  $(id).onchange=e=>{const el=e.target;if(el.checked){toast('已开启');log('user:console','setting_safety','—',id.slice(5)+' on','allow','user action');return}
+    openModal(`<h3>${title}？</h3><div class="alert">${msg}</div><p class="small muted">MVP 建议始终开启。</p><div class="row"><span class="spacer"></span><button class="btn pri" id="sf-x">保持开启</button><button class="btn danger" id="sf-ok">仍要关闭</button></div>`,()=>{el.checked=true});
+    $('#sf-x').onclick=()=>closeModal();$('#sf-ok').onclick=()=>{closeModal(true);log('user:console','setting_safety','—',id.slice(5)+' off','allow','user confirmed');toast('已关闭，可随时重新开启')}}});
+function runSteps(box,items,onDone,ms){let i=0;const draw=()=>{box.innerHTML=items.map((t,k)=>`<div class="ck ${k<i?'done':k===i?'on':''}">${k<i?'✓':k===i?'…':'·'} ${t}</div>`).join('')};draw();
+  const tick=()=>{i++;draw();if(i>=items.length){onDone&&onDone();return}setTimeout(tick,ms||320)};setTimeout(tick,ms||320)}
+$('#set-backup').onclick=()=>{openModal(`<h3>立即备份</h3><div id="bk-steps"></div><div class="small muted" style="margin-top:8px">索引是派生物，不进入备份；恢复后自动重建。</div><div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn pri" id="bk-ok" disabled>完成</button></div>`);
+  runSteps($('#bk-steps'),['原始证据','标准化消息与轨迹','正式 Markdown 记忆','生命周期事件','授权','审计 hash 链','EverOS 运行状态（SQLite）','配置版本与依赖清单'],()=>{SYS.lastBackup='2026-'+now();log('user:console','backup','—','backup:'+hash(SYS.lastBackup),'allow','user action');const b=$('#bk-ok');if(b)b.disabled=false;renderSettings();toast('备份完成')});
+  $('#bk-ok').onclick=()=>closeModal()};
+$('#set-restore').onclick=()=>{const bks=[{at:SYS.lastBackup,size:'38 MB',desc:`${S.mems.length} 条记忆 · ${S.batches.length} 个批次 · ${S.audit.length} 条审计事件`},{at:'2026-10-06 09:00',size:'31 MB',desc:'较早的备份'}];let pick=0;
+  const step1=()=>{openModal(`<h3>从备份恢复 · 1/3 选择备份</h3>${bks.map((b,i)=>`<div class="opt ${i===pick?'on':''}" data-bk="${i}"><input type="radio" name="bk" ${i===pick?'checked':''}><div><b>${b.at}</b> <span class="small muted">${b.size}</span><div class="small muted">${b.desc}</div></div></div>`).join('')}
+    <div class="note">恢复会用所选备份替换当前 Vault 内容；开始前会先自动备份当前数据。恢复期间 Agent 调用一律拒绝。</div>
+    <div class="row"><span class="spacer"></span><button class="btn" onclick="closeModal()">取消</button><button class="btn pri" id="rs-go">开始恢复</button></div>`);
+    $$('[data-bk]').forEach(o=>o.onclick=()=>{pick=+o.dataset.bk;step1()});$('#rs-go').onclick=step2};
+  const step2=()=>{const n=S.mems.length;openModal(`<h3>从备份恢复 · 2/3 还原与校验</h3><div id="rs-steps"></div>`);
+    runSteps($('#rs-steps'),['读取备份清单与配置版本','还原原始证据与标准化消息','还原正式 Markdown 记忆、生命周期事件与授权',`校验记忆数量（${n} = ${n}）`,'校验记忆 ID 与 revision','校验正文 content hash','校验 Evidence 引用','校验审计 hash 链'],step3,280)};
+  const step3=()=>{openModal(`<h3>从备份恢复 · 3/3 重建索引</h3><p class="small muted">索引是派生物，正在根据恢复的正式记忆重建。</p><div class="bar"><i id="rs-bar"></i></div><div class="small muted" id="rs-pct" style="margin-top:6px">0%</div>`);
+    let p=0;const t=setInterval(()=>{p+=10;const b=$('#rs-bar');if(b)b.style.width=p+'%';const x=$('#rs-pct');if(x)x.textContent=p+'%';if(p>=100){clearInterval(t);done()}},150)};
+  const done=()=>{log('user:console','restore_vault','—','backup:'+bks[pick].at+' · verified · index rebuilt','allow','user action');
+    openModal(`<h3>✓ 恢复完成</h3><div class="kv"><span>备份</span><span>${bks[pick].at}</span><span>记忆数量</span><span>✓ 一致</span><span>ID 与 revision</span><span>✓ 一致</span><span>正文 hash</span><span>✓ 一致</span><span>Evidence 引用</span><span>✓ 完整</span><span>审计 hash 链</span><span>✓ 完整</span><span>索引</span><span>✓ 已重建</span></div><div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn pri" onclick="closeModal()">完成</button></div>`);render()};
+  step1()};
+$('#set-reindex').onclick=()=>{if(SYS.everos==='down'){toast('记忆底座不可用，无法重建索引');return}
+  openModal(`<h3>重建索引？</h3><p>根据正式 Markdown 记忆重新生成检索索引。</p><ul class="small" style="padding-left:18px;line-height:1.8"><li>重建期间检索结果可能不完整</li><li>正式记忆、授权和审计不受影响</li><li>已撤销、删除的记忆不会进入新索引</li></ul><div class="row"><span class="spacer"></span><button class="btn" onclick="closeModal()">取消</button><button class="btn pri" id="ri-ok">开始重建</button></div>`);
+  $('#ri-ok').onclick=()=>{closeModal();S.mems.filter(m=>m.status==='confirmed').forEach(m=>m.idx='pending');render();toast('正在重建索引…');
+    setTimeout(()=>{S.mems.forEach(m=>{if(m.idx==='pending')m.idx='ok'});log('user:console','rebuild_index','—','all','allow','user action');render();toast('索引已重建')},2500)}};
+$('#set-move').onclick=()=>openModal(`<h3>迁移 Vault ${stg('P2')}</h3><ol class="small" style="padding-left:18px;line-height:1.9"><li>选择新的存放位置</li><li>复制全部数据并校验 hash</li><li>在新位置重建索引</li><li>原位置保留，直到你确认删除</li></ol><p class="small muted">迁移流程随桌面安装器在 P2 提供。</p><div class="row"><span class="spacer"></span><button class="btn pri" onclick="closeModal()">知道了</button></div>`);
+$('#dm-everos').onchange=e=>{SYS.everos=e.target.checked?'down':'ok';render();toast(e.target.checked?'已模拟 EverOS 不可用':'EverOS 已恢复')};
+$('#dm-lockmode').onchange=e=>{SYS.lockMode=e.target.value;render();toast('锁定措辞已切换为：'+encShort())};
+$$('[data-lr]').forEach(b=>b.onclick=()=>lockVault(b.dataset.lr));
+
+/* ================= 弹窗 ================= */
+let modalOnDismiss=null;
+function openModal(h,onDismiss){$('#modal').innerHTML=h;$('#mask').classList.add('open');modalOnDismiss=onDismiss||null}
+function closeModal(silent){$('#mask').classList.remove('open');const f=modalOnDismiss;modalOnDismiss=null;if(!silent&&f)f()}
+$('#mask').onclick=e=>{if(e.target.id==='mask')closeModal()};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if($('#mask2').classList.contains('open'))$('#nn-x').click();else if($('#mask').classList.contains('open'))closeModal();else if($('#drawer').classList.contains('open'))closeDrawer()}});
+
+function render(){renderNav();({home:renderHome,import:renderImport,review:renderReview,library:renderLibrary,pack:renderPack,grants:renderGrants,adp:renderAdp,audit:renderAudit,settings:renderSettings}[S.page]||(()=>{}))()}
+
+/* ================= 锁定：首次创建 / 解锁 / 恢复 ================= */
+const V={created:true,pwd:'memo1234',rkey:'K7QF-3MZP-9TXA-WD2H-R6NB-L4CE',status:'locked',reason:'start',fails:0,round:0,until:0,view:'locked',step:1,newKey:null,idleMin:15,_idle:null,_warn:null,_warnOn:false,_cd:null};
+const genKey=()=>{const a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';return Array.from({length:6},()=>Array.from({length:4},()=>a[Math.floor(Math.random()*a.length)]).join('')).join('-')};
+function pwStrength(v){let n=0;if(v.length>=8)n++;if(v.length>=12)n++;if(/[a-zA-Z]/.test(v)&&/\d/.test(v))n++;if(/[^a-zA-Z0-9]/.test(v))n++;return n}
+const PW_TXT=['太弱','弱','一般','较强','强'],PW_CLR=['var(--bad)','var(--bad)','var(--warn)','var(--ok)','var(--ok)'];
+function pwFields(){return `<label>解锁密码</label><input type="password" id="lk-p1" autocomplete="new-password" placeholder="至少 8 位，需包含字母和数字"><div class="meter"><i id="lk-m"></i></div><div class="small muted" id="lk-mt">&nbsp;</div>
+  <label>再次输入</label><input type="password" id="lk-p2" autocomplete="new-password"><div class="err" id="lk-err"></div>`}
+function bindPw(){const upd=()=>{const v=$('#lk-p1').value,n=pwStrength(v);$('#lk-m').style.width=(v?(n+1)*20:0)+'%';$('#lk-m').style.background=PW_CLR[n];$('#lk-mt').textContent=v?'强度：'+PW_TXT[n]:' ';$('#lk-err').textContent=''};$('#lk-p1').oninput=upd;$('#lk-p2').oninput=()=>$('#lk-err').textContent=''}
+function checkPw(){const a=$('#lk-p1').value,b=$('#lk-p2').value;if(a.length<8||!(/[a-zA-Z]/.test(a)&&/\d/.test(a)))return '密码至少 8 位，并同时包含字母和数字';if(a!==b)return '两次输入的密码不一致';return ''}
+function keyView(title,sub,done){
+  return `<div class="lockicon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M16 7l3 3M14 9l2 2"/></svg></div><h2>${title}</h2><p class="small muted">${sub}</p>
+  <div class="rkey" id="lk-key">${V.newKey}</div>
+  <div class="row" style="margin-top:8px"><button class="btn sm" id="lk-copy">复制</button><button class="btn sm" id="lk-dl">下载为文本文件</button></div>
+  <div class="note" style="margin-top:12px">忘记密码时，只能用恢复密钥找回。MEMO 不保存你的密码和恢复密钥，无法帮你找回。请把它保存在 Vault 以外的地方。</div>
+  <div class="checks"><label><input type="checkbox" id="lk-saved">我已妥善保存恢复密钥</label></div>
+  <button class="btn pri" id="lk-done" disabled>${done}</button>`}
+function bindKey(onDone){$('#lk-saved').onchange=e=>$('#lk-done').disabled=!e.target.checked;
+  $('#lk-copy').onclick=()=>{try{navigator.clipboard.writeText(V.newKey)}catch(e){}toast('已复制恢复密钥')};
+  $('#lk-dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['MEMO Vault 恢复密钥\n'+V.newKey+'\n'],{type:'text/plain'}));a.download='memo-vault-recovery-key.txt';a.click()};
+  $('#lk-done').onclick=onDone}
+const REASON={start:'保险箱已锁定',manual:'已手动锁定',idle:()=>`空闲 ${V.idleMin} 分钟，已自动锁定`,sleep:'电脑休眠，已自动锁定',device:'存储设备已拔出，已自动锁定',encdir:'加密目录不可用，已自动锁定',integrity:'连续完整性校验失败，已自动锁定'};
+function renderLock(){
+  const L=$('#lock'),c=$('#lockcard');const open=V.status==='locked';L.classList.toggle('open',open);$('.app').style.display=open?'none':'';
+  if(!open)return;clearInterval(V._cd);
+  const demo=`<div class="demo demo-only">原型演示：解锁密码 <span class="mono">${esc(V.pwd)}</span> · 恢复密钥 <span class="mono">${V.rkey}</span><br><a href="#" id="dm-first">切换到首次创建</a>（以空 Vault 进入，刷新页面恢复演示数据）</div>`;
+  const createSub=SYS.lockMode==='encrypted'?'记忆数据只保存在本机，并用你设置的密码加密。':'记忆数据只保存在本机。锁定时由应用阻断访问（磁盘文件未加密）。';
+  if(V.view==='create'){
+    if(V.step===1){c.innerHTML=`<div class="lockicon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div><h2>创建你的保险箱</h2><p class="small muted">${createSub}不需要注册账号，也不收集邮箱或手机号。 ${stg('措辞待 P0')}</p>
+      <div class="steps"><span class="on"></span><span></span></div>
+      <label>Vault 存放路径</label><input type="text" id="lk-path" value="~/MEMO-Vault/">
+      ${pwFields()}
+      <button class="btn pri" id="lk-next">下一步：生成恢复密钥</button>`;
+      bindPw();$('#lk-next').onclick=()=>{const e=checkPw();if(e){$('#lk-err').textContent=e;return}V._pending=$('#lk-p1').value;V._path=$('#lk-path').value.trim()||'~/MEMO-Vault/';V.newKey=genKey();V.step=2;renderLock()};
+    }else{c.innerHTML=`<div class="steps"><span class="on"></span><span class="on"></span></div>`+keyView('保存恢复密钥','这是你唯一的备用解锁方式，只显示这一次。','完成，进入 MEMO Vault');
+      bindKey(()=>{V.pwd=V._pending;V.rkey=V.newKey;V.created=true;V.newKey=null;
+        Object.assign(S,{mems:[],cands:[],batches:[],grants:[],traces:[],audit:[],notices:[],tokens:{}});S.adpSel=new Set();
+        log('user:console','create_vault','—',V._path,'allow','user action');V.view='locked';S.page='home';doUnlock(true);toast('保险箱已创建')})}
+  }else if(V.view==='recover'){
+    if(V.step===1){c.innerHTML=`<div class="lockicon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="m5.6 5.6 3.6 3.6M14.8 14.8l3.6 3.6M14.8 9.2l3.6-3.6M5.6 18.4l3.6-3.6"/></svg></div><h2>用恢复密钥找回</h2><p class="small muted">输入创建保险箱时保存的恢复密钥，然后设置新密码。旧密码将立即失效。</p>
+      <label>恢复密钥</label><input type="text" id="lk-rk" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" autocomplete="off" style="font-family:var(--mono)"><div class="err" id="lk-rkerr"></div>
+      ${pwFields()}
+      <button class="btn pri" id="lk-rec">重设密码并解锁</button>
+      <div class="row" style="margin-top:12px;justify-content:center"><button class="btn link" id="lk-back">返回密码解锁</button></div>${demo}`;
+      bindPw();$('#lk-rk').oninput=e=>{e.target.value=e.target.value.toUpperCase();$('#lk-rkerr').textContent=''};
+      $('#lk-back').onclick=()=>{V.view='locked';renderLock()};
+      $('#lk-rec').onclick=()=>{const k=$('#lk-rk').value.trim().toUpperCase().replace(/\s/g,'');
+        if(!/^[A-Z0-9]{4}(-[A-Z0-9]{4}){5}$/.test(k)){$('#lk-rkerr').textContent='格式应为 6 组、每组 4 位，用 - 分隔';return}
+        if(k!==V.rkey){$('#lk-rkerr').textContent='恢复密钥不正确';log('user:console','recover_failed','—','—','deny','wrong recovery key');return}
+        const e=checkPw();if(e){$('#lk-err').textContent=e;return}
+        V._pending=$('#lk-p1').value;V.newKey=genKey();V.step=2;renderLock()};
+    }else{c.innerHTML=keyView('已重设密码，请保存新的恢复密钥','旧的恢复密钥已作废。为安全起见，每次使用恢复密钥后都会生成一个新的。','完成，进入 MEMO Vault');
+      bindKey(()=>{V.pwd=V._pending;V.rkey=V.newKey;V.newKey=null;V.fails=0;V.round=0;V.until=0;log('user:console','recover_vault','—','password reset · recovery key rotated','allow','user action');V.view='locked';doUnlock(true);toast('已用恢复密钥找回，密码已更新')})}
+  }else{
+    const wait=Math.max(0,Math.ceil((V.until-Date.now())/1000));const r=typeof REASON[V.reason]==='function'?REASON[V.reason]():REASON[V.reason];
+    const bad=V.reason==='encdir'||V.reason==='integrity';
+    c.innerHTML=`<div class="lockicon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div><h2>MEMO Vault</h2><p class="small muted">${r}。输入密码解锁本机记忆数据。<br>锁定期间，Agent 经 Gateway 的调用一律拒绝。</p>
+      ${bad?`<div class="alert">${V.reason==='encdir'?'未检测到加密目录（示例：外接存储未挂载）。请确认存储设备已连接后再解锁。':'检测到关键数据的完整性校验连续失败。解锁后建议先在设置中从备份恢复。'}</div>`:''}
+      <div class="small muted" style="margin-bottom:4px">锁定方式：${encShort()} ${stg('措辞待 P0')}</div>
+      <label>解锁密码</label><input type="password" id="lk-pw" autocomplete="current-password" ${wait?'disabled':''}>
+      <div class="err" id="lk-err">${wait?`连续输错 ${V.fails} 次，请 <b id="lk-cd">${wait}</b> 秒后再试`:''}</div>
+      <button class="btn pri" id="lk-go" ${wait?'disabled':''}>解锁</button>
+      <div class="row" style="margin-top:12px"><button class="btn link" id="lk-dev">使用存储设备解锁</button>${stg('P1 可降级')}<span class="spacer"></span><button class="btn link" id="lk-forgot">忘记密码？用恢复密钥</button></div>
+      <div class="small muted" id="lk-devmsg" style="margin-top:8px"></div>${demo}`;
+    if(wait)V._cd=setInterval(()=>{const w=Math.ceil((V.until-Date.now())/1000);if(w<=0){clearInterval(V._cd);renderLock();return}const el=$('#lk-cd');if(el)el.textContent=w},500);
+    else setTimeout(()=>{const x=$('#lk-pw');x&&x.focus()},0);
+    const tryUnlock=()=>{const v=$('#lk-pw').value;if(!v){$('#lk-err').textContent='请输入密码';return}
+      if(v===V.pwd){V.fails=0;V.round=0;doUnlock();return}
+      V.fails++;log('user:console','unlock_failed','—','attempt '+V.fails,'deny','wrong password');
+      if(V.fails%5===0){V.round++;V.until=Date.now()+30000*Math.pow(2,V.round-1);renderLock();return}
+      $('#lk-err').textContent=`密码不正确，还可尝试 ${5-V.fails%5} 次`;$('#lk-pw').value='';$('#lk-pw').classList.add('invalid')};
+    $('#lk-go').onclick=tryUnlock;$('#lk-pw').onkeydown=e=>{if(e.key==='Enter')tryUnlock()};
+    $('#lk-forgot').onclick=()=>{V.view='recover';V.step=1;renderLock()};
+    $('#lk-dev').onclick=()=>{$('#lk-devmsg').textContent='正在检测已登记的存储设备…';setTimeout(()=>{if(V.status!=='locked')return;log('user:console','unlock','—','storage device','allow','device key');V.fails=0;V.round=0;doUnlock(false,true)},900)};
+  }
+  const dm=$('#dm-first');if(dm)dm.onclick=e=>{e.preventDefault();V.view='create';V.step=1;renderLock()};
+}
+function doUnlock(silentLog,viaDevice){if(!silentLog&&!viaDevice)log('user:console','unlock','—','password','allow','user action');V.status='unlocked';renderLock();go(S.page||'home');resetIdle();if(viaDevice)toast('已通过存储设备解锁')}
+function lockVault(reason){if(V.status==='locked')return;closeModal(true);$('#mask2').classList.remove('open');closeDrawer();V.status='locked';V.reason=reason;V.view='locked';clearTimeout(V._idle);clearTimeout(V._warn);log('user:console','lock','—',reason,'allow',reason==='manual'?'user action':'auto');renderLock()}
+function resetIdle(){clearTimeout(V._idle);clearTimeout(V._warn);
+  if(V._warnOn){V._warnOn=false;$('#toast').classList.remove('show')}
+  if(V.status!=='unlocked')return;const ms=V.idleMin*60000;
+  V._warn=setTimeout(()=>{V._warnOn=true;toast('即将因空闲自动锁定（60 秒后），移动鼠标或点击即可保持解锁','保持解锁',()=>resetIdle(),60000)},Math.max(0,ms-60000));
+  V._idle=setTimeout(()=>lockVault('idle'),ms)}
+['mousemove','keydown','click','scroll'].forEach(ev=>document.addEventListener(ev,()=>{if(V.status==='unlocked')resetIdle()},{passive:true}));
+$('#lock-chip').onclick=()=>lockVault('manual');
+$('#side-lock').onclick=()=>lockVault('manual');
+const isMac=/Mac|iPhone|iPad/.test(navigator.platform||'');$('#lock-kbd').textContent=isMac?'⌘⇧L':'Ctrl+Shift+L';
+document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.shiftKey&&(e.key==='L'||e.key==='l')&&V.status==='unlocked'){e.preventDefault();lockVault('manual')}});
+$('#set-lock').onclick=()=>lockVault('manual');
+$('#set-idle').onchange=e=>{V.idleMin=+e.target.value;resetIdle();toast('已设置为空闲 '+V.idleMin+' 分钟自动锁定')};
+document.body.classList.toggle('nodemo',!DEMO);
+go('home');
+renderLock();
+</script>
+</body>
+</html>

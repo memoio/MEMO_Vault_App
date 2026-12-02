@@ -7,13 +7,21 @@ export interface GrantInput {
   subject: string; purpose: string; mode: GrantMode; project_ids: string[]; kinds: PackKind[];
   operations: GatewayOperation[]; expires_in_hours: number; token_budget: number;
   evidence_mode: 'none' | 'id' | 'snippet'; requests_per_minute: number;
-  confirm_transfer: boolean; confirm_future_allow: boolean; draft_id?: string;
+  confirm_transfer: boolean; confirm_future_allow: boolean; draft_id?: string; payment_order_id?: string;
+}
+export interface GrantPaymentReceipt {
+  order_id: string; tx_hash: string; amount_usdc: number; currency: string; payer_wallet: string; sandbox_mode: boolean;
 }
 export interface Grant extends GrantInput {
   id: string; last_used_at?: string | null; version: number; fingerprint: string; created_at: string; expires_at: string;
   status: 'active' | 'revoked' | 'expired' | 'consumed' | 'stale'; pack_id: string | null; token?: string;
+  payment?: GrantPaymentReceipt;
 }
-export interface FixedDraft { draft_id: string; project_ids: string[]; kinds: PackKind[]; token_budget: number; evidence_mode: 'none' | 'id'; included_count: number; }
+export interface FixedDraft {
+  draft_id: string; project_ids: string[]; kinds: PackKind[]; token_budget: number; evidence_mode: 'none' | 'id';
+  included_count: number; estimated_tokens?: number; unit_price_per_1k?: number; amount_usdc?: number;
+  currency?: string; require_payment?: boolean; sandbox_mode?: boolean;
+}
 export interface GatewayStatus { paused: boolean; gateway_url: string; everos_online: boolean; gateway_online?: boolean; }
 export interface GatewayGrantPage { items: Grant[]; total: number; limit: number; offset: number; }
 export interface AuditRow { id: string; operation: string; transport: string; created_at: string; outcome: string; reason: string | null; metadata_json?: string; }
@@ -52,7 +60,11 @@ export const deleteGrant = (id: string) => request(`/grants/${encodeURIComponent
 export const rotateGrant = (id: string) => request<Grant>(`/grants/${encodeURIComponent(id)}/rotate`, 'POST');
 export const getGrantAudit = (id: string) => request<AuditRow[]>(`/grants/${encodeURIComponent(id)}/audit`);
 export async function createPackDraft(body: PackExportRequest): Promise<FixedDraft> {
-  const result = await request<{ draft_id: string; included_count: number; project_ids: string[] }>('/grants/pack-drafts', 'POST', body);
+  const result = await request<{
+    draft_id: string; included_count: number; project_ids: string[];
+    estimated_tokens?: number; unit_price_per_1k?: number; amount_usdc?: number;
+    currency?: string; require_payment?: boolean; sandbox_mode?: boolean;
+  }>('/grants/pack-drafts', 'POST', body);
   if (body.evidence_mode !== 'none' && body.evidence_mode !== 'id') throw new Error('Unsupported evidence mode');
   return { ...result, kinds: body.kinds, token_budget: body.token_budget, evidence_mode: body.evidence_mode };
 }

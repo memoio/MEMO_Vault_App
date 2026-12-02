@@ -198,7 +198,7 @@ def test_secret_is_not_recoverable_and_rotate_invalidates_old_token(runtime):
 
 
 @pytest.mark.asyncio
-async def test_fixed_pack_is_single_use_and_unrelated_change_does_not_stale(runtime):
+async def test_fixed_pack_can_be_read_repeatedly_and_unrelated_change_does_not_stale(runtime):
     repo, service, records, _ = runtime
     pack = service.manifest(
         [records[0]],
@@ -224,8 +224,21 @@ async def test_fixed_pack_is_single_use_and_unrelated_change_does_not_stale(runt
         ),
         return_exceptions=True,
     )
-    assert sum(isinstance(r, dict) for r in results) == 1
-    assert sum(isinstance(r, GatewayError) for r in results) == 1
+    assert all(isinstance(r, dict) for r in results)
+    assert repo.get_grant(grant["id"])["status"] == "active"
+    # A grant delivered before the upgrade can still be used with its old token.
+    with repo.connect() as db:
+        db.execute("UPDATE export_grants SET consumed=1 WHERE id=?", (grant["id"],))
+    assert repo.get_grant(grant["id"])["status"] == "active"
+    assert "read_memory_pack" in service.capabilities(grant["token"])["operations"]
+    await service.call(
+        grant["token"], "read_memory_pack", {"pack_id": grant["pack_id"]}
+    )
+    repo.revoke(grant["id"])
+    with pytest.raises(GatewayError):
+        await service.call(
+            grant["token"], "read_memory_pack", {"pack_id": grant["pack_id"]}
+        )
 
 
 @pytest.mark.asyncio

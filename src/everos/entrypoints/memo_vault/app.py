@@ -10,19 +10,19 @@ from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
 from .adapter import EverOSHttpAdapter
-from .agent_chat_service import AgentChatStore
 from .agent_chat_runtime import AgentRuntime
-from .openhands_runtime import OpenHandsRuntime
-from .swe_runtime import SWERuntime
+from .agent_chat_service import AgentChatStore
 from .agentlab_runtime import AgentLabRuntime
-from .routes import agent_chat
 from .auth import OwnerSecurity, install_owner_security
 from .config import get_settings
 from .gateway_runtime import configure_gateway
 from .import_jobs import ImportJobManager
 from .imports import ImportService
+from .openhands_runtime import OpenHandsRuntime
 from .request_limits import ClaudeLocalUploadLimitMiddleware
 from .routes import (
+    agent_chat,
+    billing,
     candidates,
     claude_content,
     data_vault_export,
@@ -37,6 +37,7 @@ from .routes import (
     system,
 )
 from .storage import VaultStore
+from .swe_runtime import SWERuntime
 
 
 @asynccontextmanager
@@ -78,7 +79,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.everos_base_url, timeout_seconds=settings.everos_timeout_seconds
     )
     configure_gateway(app, store, app.state.everos_adapter)
-    app.state.owner_security = OwnerSecurity(settings.data_dir)
+    app.state.owner_security = OwnerSecurity(settings.data_dir, store=store)
     app.state.import_service = ImportService(
         store,
         max_file_bytes=settings.max_import_bytes,
@@ -94,6 +95,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        from .tenancy import manager
+        await manager(app).close()
         chat_tasks = list(app.state.agent_chat_tasks)
         for task in chat_tasks:
             task.cancel()
@@ -143,6 +146,7 @@ app.include_router(claude_content.router, prefix="/api/v1")
 app.include_router(knowledge_exports.router, prefix="/api/v1")
 
 app.include_router(grants.router, prefix="/api/v1")
+app.include_router(billing.router, prefix="/api/v1")
 app.include_router(agent_chat.router, prefix="/api/v1")
 app.include_router(agent_chat.plugin_router, prefix="/api/v1")
 app.include_router(plugin_ingest.router, prefix="/api/v1")

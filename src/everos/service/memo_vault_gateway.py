@@ -7,6 +7,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import sqlite3
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -40,6 +41,36 @@ class GatewayService:
         self.expand_search_scope: Callable[[list[str], list[str]], list[str]] = (
             lambda scope, _authorized: scope
         )
+        self.resolve_project_names: Callable[[list[str]], list[str]] = (
+            lambda project_ids: list(project_ids)
+        )
+
+    @staticmethod
+    def billing_pricing() -> tuple[float, str]:
+        raw_mode = os.environ.get("MEMO_VAULT_PRICING_MODE", "").strip().lower()
+        if raw_mode in {"per_call", "per_token"}:
+            mode = raw_mode
+        elif "MEMO_VAULT_MCP_PRICE_PER_1K_TOKENS" in os.environ and (
+            "MEMO_VAULT_MCP_PRICE_PER_CALL" not in os.environ
+        ):
+            mode = "per_token"
+        else:
+            mode = "per_call"
+
+        try:
+            unit_price = float(
+                os.environ.get("MEMO_VAULT_MCP_PRICE_PER_1K_TOKENS", "0.002")
+            )
+            if unit_price < 0:
+                unit_price = 0.002
+        except ValueError:
+            unit_price = 0.002
+        default_curr = "USDT" if mode == "per_call" else "USDC"
+        currency = (
+            os.environ.get("MEMO_VAULT_BILLING_CURRENCY", default_curr).strip()
+            or default_curr
+        )
+        return unit_price, currency
 
     def capabilities(self, token: str) -> dict[str, Any]:
         try:
@@ -66,10 +97,6 @@ class GatewayService:
                 "token_budget",
             )
         }
-        if result["consumed"]:
-            result["operations"] = [
-                op for op in result["operations"] if op != "read_memory_pack"
-            ]
         return result
 
     def _deny(self, request_id: str, reason: str) -> None:
@@ -138,6 +165,54 @@ class GatewayService:
             )
         )
 
+    async def precheck_paid_operation(
+        self, token: str, operation: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Validate access permission & source availability BEFORE returning x402 payment requirements.
+
+        Checks permissions without charging or delivering content.
+        """
+        if not token:
+            raise GatewayError(status_code=401)
+        try:
+            grant = self.repository.authorize(token)
+        except (RepositoryDeniedError, sqlite3.Error) as exc:
+            raise GatewayError(status_code=403) from exc
+
+        if (
+            operation not in grant["operations"]
+        ):
+            raise GatewayError(status_code=403)
+
+        try:
+            async with asyncio.timeout(20):
+                probe_op = (
+                    "get_pack_info"
+                    if grant["mode"] == "approved_pack"
+                    else operation
+                )
+                result, used, _ = await self._execute(grant, probe_op, body)
+        except GatewayError as exc:
+            if exc.code == "PACK_APPROVAL_STALE":
+                with suppress(sqlite3.Error):
+                    self.repository.mark_stale(grant["id"])
+            raise
+        except TimeoutError as exc:
+            raise GatewayError("BACKEND_UNAVAILABLE", 503) from exc
+        except Exception as exc:
+            raise GatewayError("BACKEND_UNAVAILABLE", 503) from exc
+
+        estimated_tokens = int(
+            result.get("estimated_tokens")
+            or (grant.get("manifest") or {}).get("estimated_tokens")
+            or 0
+        )
+        return {
+            "grant": grant,
+            "estimated_tokens": estimated_tokens,
+            "item_count": len(used),
+        }
+
     async def call(
         self,
         token: str,
@@ -145,6 +220,7 @@ class GatewayService:
         body: dict[str, Any],
         *,
         transport: str = "api",
+        settled_order: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
             grant, request_id = self.repository.begin(token, operation, transport)
@@ -157,14 +233,91 @@ class GatewayService:
                 result, used, raw_content = await self._execute(grant, operation, body)
             if len(json.dumps(result, ensure_ascii=False).encode()) > 1024 * 1024:
                 raise GatewayError("RESPONSE_TOO_LARGE", 413)
-            metadata = {
+            metadata: dict[str, Any] = {
                 "revisions": {s.memory_id: s.revision for s in used},
                 "content_sha256": hashlib.sha256(
                     (raw_content or json.dumps(result, sort_keys=True)).encode()
                 ).hexdigest(),
             }
+            if settled_order is not None:
+                metadata["payment"] = {
+                    "order_id": str(settled_order["id"]),
+                    "payer_wallet": str(settled_order.get("payer_wallet") or ""),
+                    "agent_id": str(settled_order.get("agent_id_name") or ""),
+                    "amount_usdc": float(settled_order.get("amount_usdc") or 0.0),
+                    "currency": str(settled_order.get("currency") or "USDC"),
+                    "tx_hash": str(settled_order.get("tx_hash") or ""),
+                    "sandbox_mode": bool(settled_order.get("is_sandbox")),
+                }
+            billing_record: dict[str, Any] | None = None
+            if operation == "read_memory_pack" or settled_order is not None:
+                unit_price, currency = self.billing_pricing()
+                estimated_tokens = int(result.get("estimated_tokens", 0))
+                project_ids = sorted({s.namespace for s in used}) or list(
+                    grant.get("project_ids", [])
+                )
+                pack_fmt = str(
+                    result.get("format")
+                    or (body.get("format") if operation == "build_context" else "")
+                    or ""
+                )
+                rendered_text = raw_content or str(result.get("rendered_content") or "")
+                billing_record = {
+                    "grant_subject": grant.get("subject", ""),
+                    "project_ids": project_ids,
+                    "project_names": self.resolve_project_names(project_ids),
+                    "pack_id": str(result.get("pack_id", grant.get("pack_id") or "")),
+                    "pack_format": pack_fmt,
+                    "item_count": len(used),
+                    "estimated_tokens": estimated_tokens,
+                    "byte_size": len(rendered_text.encode("utf-8")),
+                    "unit_price_per_1k": (
+                        float(settled_order["unit_price_per_1k"])
+                        if settled_order is not None
+                        else unit_price
+                    ),
+                    "cost_amount": (
+                        float(settled_order["amount_usdc"])
+                        if settled_order is not None
+                        else round((estimated_tokens / 1000.0) * unit_price, 6)
+                    ),
+                    "currency": (
+                        str(settled_order["currency"])
+                        if settled_order is not None
+                        else currency
+                    ),
+                    "content_sha256": metadata["content_sha256"],
+                    "payer_wallet": (
+                        str(settled_order.get("payer_wallet") or "")
+                        if settled_order is not None
+                        else ""
+                    ),
+                    "agent_id_name": (
+                        str(settled_order.get("agent_id_name") or "")
+                        if settled_order is not None
+                        else ""
+                    ),
+                    "tx_hash": (
+                        str(settled_order.get("tx_hash") or "")
+                        if settled_order is not None
+                        else ""
+                    ),
+                    "is_sandbox": (
+                        bool(settled_order.get("is_sandbox"))
+                        if settled_order is not None
+                        else False
+                    ),
+                }
             self.repository.admit(
-                token, grant, request_id, [s.model_dump() for s in used], metadata
+                token,
+                grant,
+                request_id,
+                [s.model_dump() for s in used],
+                metadata,
+                billing_record=billing_record,
+                settled_order_id=(
+                    str(settled_order["id"]) if settled_order is not None else None
+                ),
             )
             response = {
                 "request_id": request_id,
@@ -180,11 +333,18 @@ class GatewayService:
                 self.repository.mark_stale(grant["id"])
             self._deny(request_id, exc.code)
             raise
-        except (RepositoryDeniedError, TimeoutError) as exc:
+        except RepositoryDeniedError as exc:
             self._deny(request_id, "ACCESS_DENIED")
+            raise GatewayError() from exc
+        except TimeoutError as exc:
+            self._deny(request_id, "ACCESS_DENIED")
+            if settled_order is not None:
+                raise GatewayError("BACKEND_UNAVAILABLE", 503) from exc
             raise GatewayError() from exc
         except Exception as exc:
             self._deny(request_id, "BACKEND_UNAVAILABLE")
+            if settled_order is not None:
+                raise GatewayError("BACKEND_UNAVAILABLE", 503) from exc
             raise GatewayError() from exc
 
     async def _execute(
@@ -379,6 +539,7 @@ class GatewayService:
                 {
                     "pack_id": grant["pack_id"],
                     "included_count": len(selected),
+                    "estimated_tokens": int(manifest.get("estimated_tokens", estimate)),
                     "content_sha256": manifest["content_sha256"],
                     "consumed": grant["consumed"],
                 },

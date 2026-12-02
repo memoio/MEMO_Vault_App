@@ -8,6 +8,7 @@ interface DocumentRow {
   original_available: boolean; original_bytes: number;
   derived_bytes?: number;
   import_status?: string; review_status?: string;
+  project_id?: string; project_full_path?: string;
 }
 interface DocumentPage { documents: DocumentRow[]; total: number; page: number; page_size: number }
 interface Envelope<T> { data: T }
@@ -102,7 +103,7 @@ export default function KnowledgeExport({ projects }: { projects: ProjectSpace[]
   function changeFilter(setter: (value: string) => void, value: string) { setter(value); setSelected([]); setPage(1); }
 
   return <section className="knowledge-export">
-    <div className="card-heading"><div><h2>Knowledge 文档</h2><p className="subtle">按项目选择已进入 Knowledge 的原始文件。Vault 中仅归档的文件不会混入下载。</p></div></div>
+    <div className="card-heading"><div><h2>Knowledge 文档</h2><p className="subtle">按项目空间（含子项目）选择已进入 Knowledge 的原始文件。Vault 中仅归档的文件不会混入下载。</p></div></div>
     <div className="knowledge-filters">
       <label>项目空间<select value={projectId} onChange={event => changeProject(event.target.value)}>{projects.map(item => <option key={item.project_id} value={item.project_id}>{item.full_path}</option>)}</select></label>
       <label>分类<input value={category} onChange={event => changeFilter(setCategory, event.target.value)} placeholder="全部分类" /></label>
@@ -116,9 +117,9 @@ export default function KnowledgeExport({ projects }: { projects: ProjectSpace[]
     {!result && !error && <p>正在读取项目文档…</p>}
     {result && <><p className="subtle">共 {result.total} 篇 · 第 {page} 页</p>
       <div className="knowledge-document-list">{result.documents.map(item => <article className="knowledge-document-row" key={item.doc_id}>
-        <label><input type="checkbox" disabled={!item.original_available} checked={selected.includes(item.doc_id)} onChange={event => setSelected(event.target.checked ? [...selected, item.doc_id] : selected.filter(id => id !== item.doc_id))} /><span><strong>{item.title}</strong><small>{item.source_name || '无原文件名'} · {item.category_id} · {item.topic_count} 个 Topic · {item.source_type || '未知来源'} · {new Date(item.created_at).toLocaleDateString()}</small><small>入库：{item.import_status === 'delivered' ? 'Vault 已投递' : 'Knowledge 现有文档'} · 审核：{item.review_status === 'knowledge' ? '已批准' : '非 Vault 导入'}</small></span></label>
+        <label><input type="checkbox" disabled={!item.original_available} checked={selected.includes(item.doc_id)} onChange={event => setSelected(event.target.checked ? [...selected, item.doc_id] : selected.filter(id => id !== item.doc_id))} /><span><strong>{item.title}</strong><small>{item.project_full_path ? `${item.project_full_path} · ` : ''}{item.source_name || '无原文件名'} · {item.category_id} · {item.topic_count} 个 Topic · {item.source_type || '未知来源'} · {new Date(item.created_at).toLocaleDateString()}</small><small>入库：{item.import_status === 'delivered' ? 'Vault 已投递' : 'Knowledge 现有文档'} · 审核：{item.review_status === 'knowledge' ? '已批准' : '非 Vault 导入'}</small></span></label>
         <span>{item.original_available ? `${(item.original_bytes / 1024).toFixed(1)} KB` : '原件缺失'}</span>
-        <button className="secondary-button" disabled={!item.original_available || busy} onClick={() => void download(`/api/v1/knowledge-export/documents/${item.doc_id}/original?project_id=${encodeURIComponent(projectId)}`, item.source_name || `${item.doc_id}.bin`)}>下载原件</button>
+        <button className="secondary-button" disabled={!item.original_available || busy} onClick={() => void download(`/api/v1/knowledge-export/documents/${item.doc_id}/original?project_id=${encodeURIComponent(item.project_id || projectId)}`, item.source_name || `${item.doc_id}.bin`)}>下载原件</button>
       </article>)}</div>
       {!result.documents.length && <p className="subtle">此范围暂无 Knowledge 文档。</p>}
       <div className="actions"><button className="secondary-button" disabled={page <= 1} onClick={() => { setSelected([]); setPage(page - 1); }}>上一页</button><button className="secondary-button" disabled={page * result.page_size >= result.total} onClick={() => { setSelected([]); setPage(page + 1); }}>下一页</button></div>

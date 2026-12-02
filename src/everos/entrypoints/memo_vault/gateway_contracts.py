@@ -11,6 +11,7 @@ from everos.service.memo_vault_export_contracts import GrantCreate
 
 class CreateGrantRequest(GrantCreate):
     draft_id: str | None = Field(default=None, min_length=32, max_length=32)
+    payment_order_id: str | None = Field(default=None, min_length=8, max_length=64)
 
 
 class ReadRequest(BaseModel):
@@ -40,3 +41,15 @@ class ContextRequest(ReadRequest):
     token_budget: int | None = Field(default=None, ge=100, le=32000)
     format: Literal["vault-memory/1", "markdown"] = "vault-memory/1"
     evidence_mode: Literal["none", "id"] = "none"
+    payment_signature: str | None = Field(default=None, max_length=8192)
+    tx_hash: str | None = Field(default=None, max_length=128)
+    order_id: str | None = Field(default=None, max_length=64)
+    payer_address: str | None = Field(default=None, max_length=64)
+
+
+class DeliverPackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payment_signature: str | None = Field(default=None, max_length=8192)
+    tx_hash: str | None = Field(default=None, max_length=128)
+    order_id: str | None = Field(default=None, max_length=64)
+    payer_address: str | None = Field(default=None, max_length=64)

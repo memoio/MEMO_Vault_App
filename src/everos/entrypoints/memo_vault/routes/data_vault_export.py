@@ -90,8 +90,11 @@ async def list_data_vault_records(
     params: list[Any] = []
 
     if project_id and project_id != "all":
-        clauses.append("project_id = ?")
-        params.append(project_id)
+        expanded = store.expand_project_scope([project_id])
+        subtree_ids = [project_id, *(pid for pid in expanded if pid != project_id)]
+        placeholders = ",".join("?" for _ in subtree_ids)
+        clauses.append(f"project_id IN ({placeholders})")
+        params.extend(subtree_ids)
     if domain and domain.strip():
         clauses.append("LOWER(domain) LIKE ?")
         params.append(f"%{domain.strip().lower()}%")

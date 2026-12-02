@@ -96,7 +96,15 @@ def configure_gateway(app: FastAPI, store: VaultStore, adapter: Any) -> GatewayS
     def expand_search_scope(scope: list[str], authorized: list[str]) -> list[str]:
         return store.expand_project_scope(scope, authorized)
 
+    def resolve_project_names(project_ids: list[str]) -> list[str]:
+        by_id = {
+            str(project["project_id"]): str(project.get("full_path") or project["name"])
+            for project in store.list_projects()
+        }
+        return [by_id.get(pid, pid) for pid in project_ids]
+
     service.expand_search_scope = expand_search_scope
+    service.resolve_project_names = resolve_project_names
     app.state.gateway_repository = repository
     app.state.gateway_service = service
     app.state.grant_service = GrantService(repository, service, store.has_project)

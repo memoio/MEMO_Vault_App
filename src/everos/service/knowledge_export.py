@@ -30,14 +30,16 @@ def _filename(name: str | None) -> str:
     return safe
 
 
-async def _source(doc_id: str, app_id: str, project_id: str):
+async def _source_in_scope(
+    doc_id: str, app_id: str, allowed_projects: list[str]
+):
     if not _DOC_ID.fullmatch(doc_id):
         raise InvalidInputError("Invalid Knowledge document ID")
     row = await knowledge_document_repo.get_by_doc_id(doc_id)
-    if row is None or row.app_id != app_id or row.project_id != project_id:
+    if row is None or row.app_id != app_id or row.project_id not in allowed_projects:
         raise DocumentNotFoundError("Knowledge document not found in this project")
     root = MemoryRoot.resolve()
-    knowledge_dir = root.knowledge_dir(app_id, project_id).resolve()
+    knowledge_dir = root.knowledge_dir(app_id, row.project_id).resolve()
     md_path = Path(row.md_path)
     if not md_path.is_absolute():
         md_path = root.root / md_path
@@ -46,6 +48,11 @@ async def _source(doc_id: str, app_id: str, project_id: str):
         doc_dir.name == doc_id or doc_dir.name.endswith("_" + doc_id)
     ):
         raise DocumentNotFoundError("Knowledge original is unavailable")
+    return row, doc_dir, knowledge_dir
+
+
+async def _source(doc_id: str, app_id: str, project_id: str):
+    row, doc_dir, _ = await _source_in_scope(doc_id, app_id, [project_id])
     return row, doc_dir
 
 
@@ -63,18 +70,26 @@ async def resolve_original(doc_id: str, app_id: str, project_id: str) -> tuple[P
 
 
 async def prepare_zip(
-    doc_ids: list[str], app_id: str, project_id: str, *, include_derived: bool = False
+    doc_ids: list[str],
+    app_id: str,
+    project_id: str,
+    *,
+    project_ids: list[str] | None = None,
+    include_derived: bool = False,
 ) -> Path:
     """Build a bounded archive of selected source files, with optional Markdown."""
     if not doc_ids or len(doc_ids) > _MAX_FILES or len(set(doc_ids)) != len(doc_ids):
         raise InvalidInputError("Select between 1 and 100 distinct documents")
-    files: list[tuple[Path, str, dict]] = []
+    allowed_projects = list(dict.fromkeys(project_ids)) if project_ids else [project_id]
+    files: list[tuple[Path, str, dict, Path]] = []
     manifest: dict = {"format": "everos-knowledge-export-v1", "app_id": app_id,
                       "project_id": project_id, "documents": []}
+    if len(allowed_projects) > 1:
+        manifest["project_ids"] = allowed_projects
     total = 0
     for doc_id in doc_ids:
-        row, directory = await _source(doc_id, app_id, project_id)
-        original, name = await resolve_original(doc_id, app_id, project_id)
+        row, directory, knowledge_root = await _source_in_scope(doc_id, app_id, allowed_projects)
+        original, name = await resolve_original(doc_id, app_id, row.project_id)
         sources = [(original, f"originals/{doc_id}/{name}")]
         if include_derived:
             sources.extend(
@@ -82,14 +97,14 @@ async def prepare_zip(
                 for file in sorted(directory.glob("*.md"))
                 if file.is_file() and _inside(file.resolve(), directory)
             )
-        entry = {"doc_id": doc_id, "title": row.title, "category_id": row.category_id,
-                 "source_name": name, "files": []}
+        entry = {"doc_id": doc_id, "project_id": row.project_id, "title": row.title,
+                 "category_id": row.category_id, "source_name": name, "files": []}
         for file, archive_name in sources:
             size = file.stat().st_size
             total += size
             if total > _MAX_BYTES:
                 raise InvalidInputError("Knowledge export exceeds the 512 MiB limit")
-            files.append((file, archive_name, entry))
+            files.append((file, archive_name, entry, knowledge_root))
         manifest["documents"].append(entry)
     fd, name = tempfile.mkstemp(prefix="everos-knowledge-", suffix=".zip")
     os.close(fd)
@@ -97,8 +112,7 @@ async def prepare_zip(
     try:
         with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             written = 0
-            knowledge_root = MemoryRoot.resolve().knowledge_dir(app_id, project_id).resolve()
-            for file, archive_name, entry in files:
+            for file, archive_name, entry, knowledge_root in files:
                 if not _inside(file.resolve(), knowledge_root):
                     raise DocumentNotFoundError("Knowledge original is unavailable")
                 digest = hashlib.sha256()

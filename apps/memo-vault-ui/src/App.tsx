@@ -2,6 +2,8 @@ import { ReviewPending } from "./reviewPending";
 import { projectSubtree, subtreeCount } from "./projectTree";
 import AgentChatPage from "./AgentChatPage";
 import AuthorizationMcpPage from "./AuthorizationMcpPage";
+import BillingPage from "./BillingPage";
+import { useAuthSession } from "./OwnerSessionGate";
 import { createPackDraft, type FixedDraft } from "./gatewayApi";
 import { text as authText } from "./authorization.zh";
 import ClaudeImport from "./ClaudeImport";
@@ -64,6 +66,7 @@ const pages = [
   { id: "authorization", title: authText.title, description: authText.description },
   { id: "adp", title: "ADP / ATIF 导出 Beta", description: "真实 Agent 轨迹 → ADP / ATIF 候选数据" },
   { id: "agent-chat", title: "对话 Agent", description: "在项目空间中与本地模型对话。" },
+  { id: "billing", title: "用量与支付", description: "Agent ID · 调用订单与链上结算" },
 ] as const;
 const wizardSteps = ["选择来源", "上传与检查", "解析预览", "抽取与审核", "完成"];
 const sources = [
@@ -190,7 +193,6 @@ function MemoryPackPage({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [confirmationOpen, setConfirmationOpen] = useState(false);
-  const [confirmedAskIds, setConfirmedAskIds] = useState<string[]>([]);
   const [confirmEvidence, setConfirmEvidence] = useState(false);
   const [confirmTransfer, setConfirmTransfer] = useState(false);
   const [deliveryAction, setDeliveryAction] = useState<"copy" | "download" | "authorize">("copy");
@@ -260,6 +262,9 @@ function MemoryPackPage({
       .filter((item): item is PackPreviewItem => Boolean(item))
     : [];
 
+  const eligibleAskItems = askItems.filter((item) => item.eligible);
+  const allAskSelected = eligibleAskItems.length > 0 && eligibleAskItems.every((item) => item.selected);
+
   function toggleMemory(memoryId: string, checked: boolean) {
     setDeliveredSnapshot(null);
     setSelectedMemoryIds((current) => {
@@ -268,7 +273,19 @@ function MemoryPackPage({
       else ids.delete(memoryId);
       return [...ids].sort();
     });
-    setConfirmedAskIds([]);
+    setConfirmationOpen(false);
+  }
+
+  function toggleAllAsk(checked: boolean) {
+    setDeliveredSnapshot(null);
+    setSelectedMemoryIds((current) => {
+      const ids = new Set(current ?? packPreview?.items.filter((item) => item.selected).map((item) => item.memory_id) ?? []);
+      for (const item of eligibleAskItems) {
+        if (checked) ids.add(item.memory_id);
+        else ids.delete(item.memory_id);
+      }
+      return [...ids].sort();
+    });
     setConfirmationOpen(false);
   }
 
@@ -305,14 +322,14 @@ function MemoryPackPage({
         memory_ids: selectedIds,
         preview_sha256: packPreview.preview_sha256,
         preview_generated_at: packPreview.generated_at,
-        confirmed_ask_ids: confirmedAskIds,
+        confirmed_ask_ids: includedAskItems.map((item) => item.memory_id),
         confirm_evidence: confirmEvidence,
         confirm_unrecoverable_transfer: confirmTransfer,
         delivery_action: action === "authorize" ? "copy" : action,
       };
       if (action === "authorize") {
         const draft = await createPackDraft(request);
-        setConfirmationOpen(false); setConfirmedAskIds([]); setConfirmEvidence(false); setConfirmTransfer(false);
+        setConfirmationOpen(false); setConfirmEvidence(false); setConfirmTransfer(false);
         onAuthorize(draft);
         return;
       }
@@ -320,8 +337,7 @@ function MemoryPackPage({
       // The server has consumed this delivery's confirmations. Clear them
       // before the browser-side clipboard or file operation can fail.
       setConfirmationOpen(false);
-      setConfirmedAskIds([]);
-      setConfirmEvidence(false);
+        setConfirmEvidence(false);
       setConfirmTransfer(false);
       const selectedAskIds = packPreview.items
         .filter((item) => item.external_use === "ask" && item.selected)
@@ -351,8 +367,7 @@ function MemoryPackPage({
       setPreviewError(message);
       if (message.includes("PACK_PREVIEW_STALE")) {
         setConfirmationOpen(false);
-        setConfirmedAskIds([]);
-        setConfirmEvidence(false);
+            setConfirmEvidence(false);
         setConfirmTransfer(false);
         setSelectedMemoryIds(null);
         setPackPreview(null);
@@ -367,7 +382,6 @@ function MemoryPackPage({
     if (!packPreview || packPreview.included_count === 0) return;
     setDeliveredSnapshot(null);
     setDeliveryAction(action);
-    setConfirmedAskIds([]);
     setConfirmEvidence(false);
     setConfirmTransfer(false);
     setConfirmationOpen(true);
@@ -414,7 +428,7 @@ function MemoryPackPage({
           {previewError ? <div className="notice error" role="alert">{packErrorLabel(previewError)}<button className="secondary-button pack-retry" onClick={() => setReloadKey((current) => current + 1)}>重试预览</button></div> : null}
           {!previewLoading && !previewError && packPreview && !packPreview.items.some((item) => item.lifecycle_status === "active") ? <div className="pack-empty">所选项目和类型中没有可供选择的 allow/ask 记忆。已拒绝、未确认和不在索引中的记录不会进入 Pack。</div> : null}
           {allowItems.length ? <div className="pack-policy-group"><h3>允许外发 · 默认选中</h3>{allowItems.map((item) => <PackItemRow key={item.memory_id} item={item} checked={item.selected} onToggle={toggleMemory} />)}</div> : null}
-          {askItems.length ? <div className="pack-policy-group"><h3>导出时确认 · 逐条选择</h3>{askItems.map((item) => <PackItemRow key={item.memory_id} item={item} checked={item.selected} onToggle={toggleMemory} />)}</div> : null}
+          {askItems.length ? <div className="pack-policy-group"><div className="pack-policy-heading"><h3>导出时确认 · 逐条选择</h3>{eligibleAskItems.length ? <button type="button" className={allAskSelected ? "pack-select-all-btn is-selected" : "pack-select-all-btn"} onClick={() => toggleAllAsk(!allAskSelected)}>{allAskSelected ? "取消全选" : `全选 (${eligibleAskItems.length})`}</button> : null}</div>{askItems.map((item) => <PackItemRow key={item.memory_id} item={item} checked={item.selected} onToggle={toggleMemory} />)}</div> : null}
           {packPreview?.exclusion_counts.policy_deny ? <div className="pack-locked-note">不可外发：{packPreview.exclusion_counts.policy_deny} 条已锁定并排除；正文不会返回到页面。</div> : null}
           {packPreview && Object.entries(packPreview.exclusion_counts).some(([reason]) => reason !== "policy_deny") ? <div className="pack-exclusion-summary"><strong>排除项</strong>{Object.entries(packPreview.exclusion_counts).filter(([reason]) => reason !== "policy_deny").map(([reason, count]) => <span key={reason}>{exclusionLabels[reason] ?? reason}：{count}</span>)}</div> : null}
         </section>
@@ -440,16 +454,32 @@ function MemoryPackPage({
         </> : <div className="pack-preview-empty">{previewLoading ? "正在生成预览…" : previewError ? "预览读取失败；可重试。" : hasScope ? "当前没有可展示的 Pack 预览。" : "先选择项目空间和类型。"}</div>}
       </div>
 
-      {confirmationOpen && packPreview ? <div className="pack-confirm-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmationOpen(false); }}>
+      {confirmationOpen && packPreview ? (() => {
+        const includedItems = packPreview.items.filter((item) => item.included);
+        return <div className="pack-confirm-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmationOpen(false); }}>
         <section className="pack-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="pack-confirm-title">
           <div className="pack-section-heading"><div><h2 id="pack-confirm-title">确认{deliveryAction === "authorize" ? authText.authorizePack : deliveryAction === "copy" ? "复制" : "下载"}</h2><span>即将交付 {packPreview.included_count} 条记忆 · SHA-256 {packPreview.content_sha256.slice(0, 16)}…</span></div><button className="secondary-button" onClick={() => setConfirmationOpen(false)}>关闭</button></div>
-          <div className="pack-confirm-list"><strong>本次实际包含的条目</strong>{packPreview.items.filter((item) => item.included).map((item) => <p key={item.memory_id}>{memoryKindLabel(item.kind)} · 修订 {item.revision} · <code>{item.memory_id}</code></p>)}</div>
-          {includedAskItems.length ? <fieldset className="pack-confirm-list"><legend>本次包含的 ask 记忆，请逐条确认</legend>{includedAskItems.map((item) => <label key={item.memory_id}><input type="checkbox" checked={confirmedAskIds.includes(item.memory_id)} onChange={(event) => setConfirmedAskIds((current) => event.target.checked ? [...current, item.memory_id] : current.filter((id) => id !== item.memory_id))} /><span>{memoryKindLabel(item.kind)} · <code>{item.memory_id}</code></span></label>)}</fieldset> : null}
+          <div className="pack-confirm-list">
+            <div className="pack-confirm-list-header">
+              <strong>本次实际包含的条目</strong>
+              <span className="pack-confirm-count">{includedItems.length} 条</span>
+            </div>
+            <div className="pack-confirm-items-scroll">
+              {includedItems.map((item) => (
+                <div className="pack-confirm-item-row" key={item.memory_id}>
+                  <span className="pack-confirm-kind">{memoryKindLabel(item.kind)}</span>
+                  <span className="pack-confirm-rev">v{item.revision}</span>
+                  <code className="pack-confirm-id" title={item.memory_id}>{item.memory_id}</code>
+                </div>
+              ))}
+            </div>
+          </div>
           {format === "vault-memory/1" && (evidenceMode === "snippet" || evidenceMode === "full") ? <label className="pack-confirm-check"><input type="checkbox" checked={confirmEvidence} onChange={(event) => setConfirmEvidence(event.target.checked)} /><span>我确认本次 Pack 会包含与记忆匹配的来源摘录。</span></label> : null}
           <label className="pack-confirm-check"><input type="checkbox" checked={confirmTransfer} onChange={(event) => setConfirmTransfer(event.target.checked)} /><span>我了解交付后的内容无法从接收方处撤回。</span></label>
-          <div className="actions right"><button className="secondary-button" disabled={exportBusy} onClick={() => setConfirmationOpen(false)}>取消</button><button className="primary-button" disabled={exportBusy || !confirmTransfer || format === "vault-memory/1" && (evidenceMode === "snippet" || evidenceMode === "full") && !confirmEvidence || includedAskItems.some((item) => !confirmedAskIds.includes(item.memory_id))} onClick={() => void performDelivery(deliveryAction)}>{exportBusy ? "正在校验并生成…" : deliveryAction === "authorize" ? authText.authorizePack : deliveryAction === "copy" ? "确认并复制" : "确认并下载"}</button></div>
+          <div className="actions right"><button className="secondary-button" disabled={exportBusy} onClick={() => setConfirmationOpen(false)}>取消</button><button className="primary-button" disabled={exportBusy || !confirmTransfer || format === "vault-memory/1" && (evidenceMode === "snippet" || evidenceMode === "full") && !confirmEvidence} onClick={() => void performDelivery(deliveryAction)}>{exportBusy ? "正在校验并生成…" : deliveryAction === "authorize" ? authText.authorizePack : deliveryAction === "copy" ? "确认并复制" : "确认并下载"}</button></div>
         </section>
-      </div> : null}
+      </div>;
+      })() : null}
     </section>
   );
 }
@@ -464,6 +494,7 @@ function PackItemRow({ item, checked, onToggle }: { item: PackPreviewItem; check
 }
 
 export default function App() {
+  const { user, logout } = useAuthSession();
   const [pageId, setPageId] = useState<PageId>(() => {
     const requested = new URLSearchParams(window.location.search).get("page");
     return pages.some((item) => item.id === requested) ? (requested as PageId) : "imports";
@@ -1107,6 +1138,26 @@ export default function App() {
             </button>
           ))}
         </nav>
+        {user && (
+          <div className="sidebar-account">
+            <div className="sidebar-account-info">
+              <span className="sidebar-avatar" aria-hidden="true">
+                {(user.display_name || user.email || "U").slice(0, 1).toUpperCase()}
+              </span>
+              <div className="sidebar-account-meta">
+                <strong>{user.display_name || "已登录用户"}</strong>
+                <span title={user.email}>{user.email}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="sidebar-logout-btn"
+              onClick={() => void logout()}
+            >
+              退出登录
+            </button>
+          </div>
+        )}
         <div className="local-note">仅本机运行 · 文件不会发送到云端</div>
       </aside>
 
@@ -1124,10 +1175,23 @@ export default function App() {
         </header>
 
         <div hidden={pageId !== "authorization"}>
-          <AuthorizationMcpPage projects={projects} draft={authorizationDraft} onOpenPack={() => setPageId("pack")} onDraftUsed={() => setAuthorizationDraft(null)} />
+          <AuthorizationMcpPage
+            projects={projects}
+            draft={authorizationDraft}
+            onOpenPack={() => setPageId("pack")}
+            onDraftUsed={() => setAuthorizationDraft(null)}
+            onOpenBilling={() => {
+              setPageId("billing");
+              window.requestAnimationFrame(() => {
+                document.getElementById("service-pricing")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              });
+            }}
+          />
         </div>
         {pageId === "agent-chat" ? (
           <AgentChatPage projects={projects} />
+        ) : pageId === "billing" ? (
+          <BillingPage projects={projects} onOpenGrants={() => setPageId("authorization")} />
         ) : pageId === "adp" ? (
           <AdpExport />
         ) : pageId === "authorization" ? null : pageId === "pack" ? (

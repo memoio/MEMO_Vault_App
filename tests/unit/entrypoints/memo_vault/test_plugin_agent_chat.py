@@ -23,6 +23,7 @@ async def test_plugin_agent_chat_auth_materials_limit_and_cancel(tmp_path):
 
     app = FastAPI()
     app.state.agent_chat_store = store
+    app.state.vault_store = vault
     app.state.owner_security = OwnerSecurity(
         tmp_path, allowed_origins=["http://vault.test"]
     )
@@ -52,7 +53,17 @@ async def test_plugin_agent_chat_auth_materials_limit_and_cancel(tmp_path):
     ) as client:
         # Owner route stays 401 without cookie/token
         assert (await client.get("/api/v1/agent-chat/models")).status_code == 401
-        # Plugin route is accessible
+        assert (await client.get("/api/v1/plugin/agent-chat/models")).status_code == 401
+        registered = await client.post(
+            "/api/v1/auth/register",
+            json={"email": "plugin@example.com", "password": "Password123"},
+        )
+        assert registered.status_code == 201
+        client.headers["X-Vault-CSRF"] = registered.json()["csrf_token"]
+        issued = await client.post("/api/v1/auth/plugin-token")
+        assert issued.status_code == 200, issued.text
+        client.headers["Authorization"] = "Bearer " + issued.json()["token"]
+        # Plugin routes now require an account-bound credential.
         models_res = await client.get("/api/v1/plugin/agent-chat/models")
         assert models_res.status_code == 200
         assert any(m["id"] == "qwen" for m in models_res.json()["data"]["models"])
@@ -114,7 +125,10 @@ async def test_plugin_agent_chat_auth_materials_limit_and_cancel(tmp_path):
         session = store.get_session(sid)
         assert session["messages"][0]["content"] == "请总结要点"
         assert session["messages"][1]["status"] == "completed"
-        assert session["messages"][1]["context_meta"]["attached_materials"][0]["ref_id"] == "M1"
+        assert (
+            session["messages"][1]["context_meta"]["attached_materials"][0]["ref_id"]
+            == "M1"
+        )
 
         # 3) Cancel pending generation -> status becomes "stopped" and does not pollute next turn
         slow_res = await client.post(
@@ -144,7 +158,13 @@ async def test_plugin_agent_chat_auth_materials_limit_and_cancel(tmp_path):
         # 4) Upload attachments (markdown, html, docx, and unsupported exe)
         md_res = await client.post(
             "/api/v1/plugin/agent-chat/attachments",
-            files={"file": ("notes.md", b"# Hello\nVault attachment test.", "text/markdown")},
+            files={
+                "file": (
+                    "notes.md",
+                    b"# Hello\nVault attachment test.",
+                    "text/markdown",
+                )
+            },
         )
         assert md_res.status_code == 200
         assert "Vault attachment test." in md_res.json()["data"]["content"]
@@ -175,7 +195,13 @@ async def test_plugin_agent_chat_auth_materials_limit_and_cancel(tmp_path):
             )
         docx_res = await client.post(
             "/api/v1/plugin/agent-chat/attachments",
-            files={"file": ("report.docx", docx_buf.getvalue(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+            files={
+                "file": (
+                    "report.docx",
+                    docx_buf.getvalue(),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
         )
         assert docx_res.status_code == 200
         assert docx_res.json()["data"]["content"] == "Hello from DOCX"
@@ -202,6 +228,7 @@ async def test_plugin_cors_preflight_and_origin_isolation(tmp_path):
         tmp_path, allowed_origins=["https://memo-vault-app-test-gpu.memolabs.net"]
     )
     vault_app.state.agent_chat_store = store
+    vault_app.state.vault_store = vault
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=vault_app),
@@ -219,9 +246,24 @@ async def test_plugin_cors_preflight_and_origin_isolation(tmp_path):
             assert preflight.status_code == 200
             assert preflight.headers.get("access-control-allow-origin") == ext_origin
 
+            registered = await client.post(
+                "/api/v1/auth/register",
+                json={"email": "cors@example.com", "password": "Password123"},
+            )
+            assert registered.status_code == 201, registered.text
+            issued = await client.post(
+                "/api/v1/auth/plugin-token",
+                headers={"X-Vault-CSRF": registered.json()["csrf_token"]},
+            )
+            assert issued.status_code == 200, issued.text
+            plugin_token = issued.json()["token"]
             get_res = await client.get(
                 "/api/v1/plugin/agent-chat/models",
-                headers={"Origin": ext_origin, "X-Memo-Plugin-Client": "memo-plugins"},
+                headers={
+                    "Origin": ext_origin,
+                    "X-Memo-Plugin-Client": "memo-plugins",
+                    "Authorization": "Bearer " + plugin_token,
+                },
             )
             assert get_res.status_code == 200
             assert get_res.headers.get("access-control-allow-origin") == ext_origin

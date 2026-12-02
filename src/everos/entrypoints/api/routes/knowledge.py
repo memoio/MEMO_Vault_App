@@ -222,6 +222,9 @@ class DocumentListResponse(BaseModel):
 class KnowledgeExportRequest(BaseModel):
     app_id: PathSafeId
     project_id: PathSafeId
+    project_ids: list[PathSafeId] | None = Field(
+        default=None, min_length=1, max_length=200
+    )
     doc_ids: list[str] = Field(min_length=1, max_length=100)
     include_derived: bool = False
 
@@ -754,8 +757,13 @@ async def download_original_route(
 
 @router.post("/exports")
 async def export_knowledge_route(req: KnowledgeExportRequest) -> FileResponse:
-    archive = await prepare_zip(req.doc_ids, req.app_id, req.project_id,
-                                include_derived=req.include_derived)
+    archive = await prepare_zip(
+        req.doc_ids,
+        req.app_id,
+        req.project_id,
+        project_ids=req.project_ids,
+        include_derived=req.include_derived,
+    )
     return FileResponse(archive, filename="knowledge-export.zip", media_type="application/zip",
                         background=BackgroundTask(FilePath.unlink, archive, missing_ok=True))
 

@@ -18,10 +18,12 @@ from pydantic import BaseModel, Field, SecretStr, ValidationError
 from everos.infra.memo_vault_gateway import DuplicateGrantError, RepositoryDeniedError
 from everos.service.memo_vault_export_contracts import GatewayError, GrantCreate
 
+from ..binance_web3_client import BinanceWeb3PaymentClient
 from ..contracts import PackExportRequest
 from ..gateway_contracts import (
     ContextRequest,
     CreateGrantRequest,
+    DeliverPackRequest,
     EvidenceRequest,
     GetRequest,
     SearchRequest,
@@ -152,7 +154,19 @@ async def test_gateway(body: GatewayTestRequest):
         method = "GET" if body.operation == "get_pack_info" else "POST"
         if body.operation == "read_memory_pack":
             path += "/deliver"
-        payload = {}
+            try:
+                raw_pay = {
+                    k: v
+                    for k, v in body.body.items()
+                    if k != "pack_id" and v is not None
+                }
+                payload = DeliverPackRequest.model_validate(raw_pay).model_dump(
+                    exclude_none=True
+                )
+            except ValidationError as exc:
+                raise HTTPException(422, detail="Invalid delivery parameters.") from exc
+        else:
+            payload = {}
     try:
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
             response = await client.request(
@@ -200,11 +214,21 @@ async def pack_draft(body: PackExportRequest, request: Request):
             "token_budget": body.token_budget,
         }
         manifest = service.manifest(selected, config, exported.generated_at)
+        unit_price, currency = service.billing_pricing()
+        estimated_tokens = int(
+            manifest.get("estimated_tokens", exported.estimated_tokens)
+        )
+        amount_usdc = BinanceWeb3PaymentClient.calculate_pack_fee(
+            estimated_tokens, unit_price
+        )
+        pay_client = BinanceWeb3PaymentClient()
         draft_id = request.app.state.gateway_repository.save_draft(
             manifest,
             {
                 "project_ids": sorted(set(body.namespaces)),
                 "kinds": sorted(set(body.kinds)),
+                "included_count": exported.included_count,
+                "estimated_tokens": estimated_tokens,
             },
         )
         return {
@@ -213,6 +237,13 @@ async def pack_draft(body: PackExportRequest, request: Request):
                 "project_ids": sorted(set(body.namespaces)),
                 "included_count": exported.included_count,
                 "content_sha256": exported.content_sha256,
+                "estimated_tokens": estimated_tokens,
+                "unit_price_per_1k": unit_price,
+                "amount_usdc": amount_usdc,
+                "currency": currency,
+                "require_payment": pay_client.require_pack_payment()
+                and amount_usdc > 0,
+                "sandbox_mode": pay_client.sandbox_mode,
             }
         }
     except (GatewayError, MemoryPackError) as exc:
@@ -229,7 +260,59 @@ async def create_grant(
         str | None, Header(pattern=r"^[A-Za-z0-9_-]{16,128}$")
     ] = None,
 ):
-    config = GrantCreate.model_validate(body.model_dump(exclude={"draft_id"}))
+    repo = request.app.state.gateway_repository
+    service = request.app.state.gateway_service
+    config = GrantCreate.model_validate(
+        body.model_dump(exclude={"draft_id", "payment_order_id"})
+    )
+
+    validated_order: dict[str, Any] | None = None
+    draft_manifest: dict[str, Any] | None = None
+    if (
+        body.mode == "approved_pack"
+        and body.draft_id
+        and BinanceWeb3PaymentClient.require_pack_payment()
+    ):
+        try:
+            draft_info = repo.draft(body.draft_id)
+            draft_manifest = draft_info["manifest"]
+        except RepositoryDeniedError as exc:
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "PACK_APPROVAL_STALE",
+                    "message": "Pack 草稿已使用或已过期，请返回导出中心重新发起授权。",
+                },
+            ) from exc
+
+        unit_price, _ = service.billing_pricing()
+        expected_fee = BinanceWeb3PaymentClient.calculate_pack_fee(
+            int(draft_manifest.get("estimated_tokens", 0)), unit_price
+        )
+        if expected_fee > 0:
+            if not body.payment_order_id:
+                raise HTTPException(
+                    402,
+                    detail={
+                        "code": "PAYMENT_REQUIRED",
+                        "message": "请先完成 Memory Pack 按 Token 支付后再创建授权。",
+                    },
+                )
+            order = repo.get_payment_order(body.payment_order_id)
+            if (
+                order is None
+                or order["draft_id"] != body.draft_id
+                or order["status"] != "settled"
+            ):
+                raise HTTPException(
+                    402,
+                    detail={
+                        "code": "PAYMENT_NOT_SETTLED",
+                        "message": "支付订单尚未完成结算或已被使用，请先完成钱包支付。",
+                    },
+                )
+            validated_order = order
+
     try:
         grant = await request.app.state.grant_service.create(
             config,
@@ -256,6 +339,27 @@ async def create_grant(
         raise HTTPException(
             exc.status_code, detail={"code": exc.code, "message": str(exc)}
         ) from exc
+
+    if validated_order is not None and draft_manifest is not None:
+        project_names = service.resolve_project_names(
+            list(grant.get("project_ids", []))
+        )
+        repo.record_prepaid_grant_billing(
+            order_id=str(validated_order["id"]),
+            grant=grant,
+            project_names=project_names,
+            manifest=draft_manifest,
+        )
+        grant = grant | {
+            "payment": {
+                "order_id": validated_order["id"],
+                "tx_hash": validated_order["tx_hash"],
+                "amount_usdc": validated_order["amount_usdc"],
+                "currency": validated_order["currency"],
+                "payer_wallet": validated_order["payer_wallet"],
+                "sandbox_mode": bool(validated_order["is_sandbox"]),
+            }
+        }
     return {"data": grant}
 
 

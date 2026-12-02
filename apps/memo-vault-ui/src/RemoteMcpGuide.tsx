@@ -27,7 +27,9 @@ export default function RemoteMcpGuide({ grant, url, revealedToken }: { grant: G
   const display = configuration(client, url, credential ? `mv_••••••••••••${credential.slice(-4)}` : '<YOUR_TOKEN>');
   const full = configuration(client, url, credential);
   const copyReady = !!grant && grant.status === 'active' && !!credential;
-  const example = `在已授权的项目空间中，搜索与“项目计划”相关的记忆。`;
+  const example = grant?.mode === 'approved_pack'
+    ? '读取我已授权的 MEMO Vault 记忆包并整理关键上下文；如触发 x402 计费，请先告知我金额，获我同意后调用 Agentic Wallet 完成支付。'
+    : '请使用已配置的 MEMO Vault MCP，构建与当前项目相关的记忆上下文；若需要付费，请先展示价格与收款方，获得我同意后再支付。';
   const clientName = clients.find(item => item.id === client)?.name ?? '客户端';
   const details: Record<Client, { title: string; intro: string; steps: string[]; verify: string }> = {
     claude: { title: '确认授权与 Token', intro: '无需浏览器登录；Token 已写入请求头。', steps: ['在 Claude Code 会话中输入 /mcp', '列表中找到 memo-vault，检查连接状态', '如使用项目级配置，按提示批准该服务器'], verify: '在终端运行命令检查服务器；若连接失败，请检查 Vault、网关及 MCP 服务。' },

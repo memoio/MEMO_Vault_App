@@ -105,12 +105,12 @@ async def test_owner_http_auth_and_route_contract(tmp_path):
         transport=httpx.ASGITransport(app=app), base_url="http://vault.test"
     ) as client:
         assert (await client.get("/api/v1/agent-chat/sessions")).status_code == 401
-        token = app.state.owner_security.bootstrap_path.read_text().strip()
         login = await client.post(
-            "/api/v1/auth/session",
-            json={"token": token},
+            "/api/v1/auth/register",
+            json={"email": "chat-owner@example.com", "password": "OwnerPassword123"},
             headers={"Origin": "http://vault.test"},
         )
+        assert login.status_code == 201
         csrf = {"X-Vault-CSRF": login.json()["csrf_token"]}
         assert (
             await client.post(

@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from everos.entrypoints.memo_vault.app import app
+from tests.unit.entrypoints.memo_vault.auth_helpers import connect_plugin
 
 
 def _web_payload(
@@ -60,7 +61,8 @@ def _web_payload(
 def test_data_vault_export_list_download_zip_and_delete(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("MEMO_VAULT_DATA_DIR", str(tmp_path / "vault"))
     with TestClient(app, base_url="http://127.0.0.1") as client:
-        owner_headers = {"Authorization": f"Bearer {app.state.owner_security.secret}"}
+        connect_plugin(client)
+        owner_headers = {"X-Vault-CSRF": client.headers["X-Vault-CSRF"]}
 
         r1 = client.post(
             "/api/v1/plugin/data-vault/records",

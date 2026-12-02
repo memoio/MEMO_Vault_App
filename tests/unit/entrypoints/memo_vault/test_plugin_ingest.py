@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from everos.entrypoints.memo_vault.app import app
+from tests.unit.entrypoints.memo_vault.auth_helpers import connect_plugin, connect_plugin_async
 
 
 def _web_payload(request_id: str = "req-web-1", title: str = "Understanding Verifiable Data Ownership") -> dict:
@@ -82,7 +83,8 @@ def test_data_vault_stores_standalone_html_and_isolates_from_umif(
     monkeypatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("MEMO_VAULT_DATA_DIR", str(tmp_path / "vault"))
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        connect_plugin(client)
         res = client.post(
             "/api/v1/plugin/data-vault/records",
             headers={"Origin": "chrome-extension://abcdefghijklmnop"},
@@ -144,7 +146,8 @@ def test_agent_vault_uses_everos_umif_and_rejects_cross_vault_mismatch(
     monkeypatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("MEMO_VAULT_DATA_DIR", str(tmp_path / "vault"))
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        connect_plugin(client)
         # Cross-vault mismatch checks (VLT-03)
         mismatch_1 = client.post(
             "/api/v1/plugin/data-vault/records",
@@ -244,7 +247,8 @@ def test_agent_vault_start_extraction_and_scoped_candidate_review(
         async with app.router.lifespan_context(app), httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
         ) as client:
-            owner_headers = {"Authorization": f"Bearer {app.state.owner_security.secret}"}
+            await connect_plugin_async(client)
+            owner_headers = {"X-Vault-CSRF": client.headers["X-Vault-CSRF"]}
             ingest_a = await client.post(
                 "/api/v1/plugin/agent-vault/records",
                 json={"project_id": "personal", "payload": _agent_payload("req-extract-a")},

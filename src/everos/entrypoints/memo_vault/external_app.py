@@ -32,9 +32,16 @@ def create_external_app(
         local_adapter = adapter or EverOSHttpAdapter(
             settings.everos_base_url, timeout_seconds=30
         )
+        application.state.vault_store = local_store
         application.state.everos_adapter = local_adapter
         configure_gateway(application, local_store, local_adapter)
-        yield
+        from .tenancy import manager
+
+        tenants = manager(application)
+        try:
+            yield
+        finally:
+            await tenants.close()
 
     application = FastAPI(
         title="MEMO Vault External Gateway", version="0.1.0", lifespan=lifespan
@@ -52,8 +59,20 @@ def create_external_app(
         CORSMiddleware,
         allow_origins=origins,
         allow_methods=["GET", "POST"],
-        allow_headers=["Authorization", "Content-Type", "X-Vault-Client"],
-        expose_headers=["X-Vault-Receipt", "X-Content-SHA256", "X-Request-ID"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Vault-Client",
+            "PAYMENT-SIGNATURE",
+            "X-Payment",
+        ],
+        expose_headers=[
+            "X-Vault-Receipt",
+            "X-Content-SHA256",
+            "X-Request-ID",
+            "PAYMENT-REQUIRED",
+            "PAYMENT-RESPONSE",
+        ],
     )
 
     @application.middleware("http")
@@ -63,6 +82,16 @@ def create_external_app(
         length = request.headers.get("content-length", "0")
         if not length.isdigit() or int(length) > 65536:
             return JSONResponse({"detail": "Request too large"}, status_code=413)
+        if request.url.path.startswith("/api/v1/external"):
+            header = request.headers.get("authorization", "")
+            if not header.startswith("Bearer mv_") or len(header) > 256:
+                return JSONResponse({"detail": "access denied"}, status_code=401)
+            from .tenancy import manager
+
+            tenant = manager(request.app).for_token(header[7:])
+            if tenant is None:
+                return JSONResponse({"detail": "access denied"}, status_code=403)
+            request.scope["app"] = tenant
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -75,6 +104,7 @@ def create_external_app(
 
     application.include_router(router, prefix="/api/v1")
     if store is not None:
+        application.state.vault_store = store
         application.state.everos_adapter = adapter
         configure_gateway(application, store, adapter)
     return application

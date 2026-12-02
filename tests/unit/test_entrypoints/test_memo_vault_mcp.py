@@ -165,5 +165,6 @@ async def test_fixed_pack_is_discoverable_and_deliverable_from_token_only(tmp_pa
                 repeated = await client.call_tool(
                     "read_memory_pack", {"pack_id": discovered_id}
                 )
-                assert repeated.isError
+                assert not repeated.isError
+                assert repeated.structuredContent["data"] == result.structuredContent["data"]
             tasks.cancel_scope.cancel()
