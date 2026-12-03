@@ -307,6 +307,13 @@ async def test_registration_receipt_activation_and_free_login(
             "/api/v1/auth/agent-id/complete", json={**body, "tx_hash": tx}
         )
         assert completed.status_code == 200, completed.text
+        claim = completed.json()["memo_agent_claim"]
+        assert claim == {
+            "wallet_address": chain["payer"].lower(),
+            "memo_agent_id": completed.json()["user"]["id"],
+            "tx_hash": tx.lower(),
+        }
+        balance = (await wallet(chain, quote, balance_of=chain["payer"]))["balance"]
         visible = await c.get("/api/v1/projects")
         assert visible.status_code == 200, visible.text
         assert all(
@@ -323,6 +330,12 @@ async def test_registration_receipt_activation_and_free_login(
             json={"email": "amber123.ai", "password": "LocalPassword123"},
         )
         assert login.status_code == 200, login.text
+        assert login.json()["memo_agent_claim"] == claim
+        assert again.json()["memo_agent_claim"] == claim
+        assert (await c.get("/api/v1/auth/session")).json()["memo_agent_claim"] == claim
+        assert (await c.post("/api/v1/auth/agent-id/payment", json=body)).status_code == 409
+        assert (await wallet(chain, quote, balance_of=chain["payer"]))["balance"] == balance
+
 
 
 @pytest.mark.asyncio

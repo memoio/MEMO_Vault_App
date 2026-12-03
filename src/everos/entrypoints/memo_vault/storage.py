@@ -806,6 +806,17 @@ class VaultStore:
             ).fetchone()
         return dict(row) if row else None
 
+    def get_memo_agent_claim(self, user_id: str) -> dict | None:
+        """The paid Vault account ID also identifies its private space."""
+        with self.connect() as db:
+            row = db.execute(
+                """SELECT active_payer AS wallet_address, user_id AS memo_agent_id, tx_hash
+                   FROM vault_registration_payments
+                   WHERE user_id = ? AND active_payer IS NOT NULL AND tx_hash IS NOT NULL""",
+                (user_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
     def activate_agent_registration(self, registration: dict, tx_hash: str) -> dict:
         now = get_utc_now().isoformat()
         with self.connect() as db:

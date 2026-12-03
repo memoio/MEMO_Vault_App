@@ -263,6 +263,7 @@ class OwnerSecurity:
             {
                 "authenticated": True,
                 "csrf_token": self.csrf(cookie),
+                "memo_agent_claim": self.store.get_memo_agent_claim(user["id"]),
                 "user": {
                     "id": user["id"],
                     "email": user["email"],
@@ -363,6 +364,8 @@ def install_owner_security(app: FastAPI) -> None:
                 if authenticated
                 else None,
                 "user": user,
+                "memo_agent_claim": security.store.get_memo_agent_claim(user["id"])
+                if user else None,
             },
             headers={"Cache-Control": "no-store"},
         )
@@ -451,6 +454,8 @@ def install_owner_security(app: FastAPI) -> None:
             ):
                 raise HTTPException(409, detail="此名称或钱包已注册，请直接登录")
             saved = security.store.get_registration_payment(registration["id"])
+            if saved and saved["user_id"]:
+                raise HTTPException(409, detail="注册已付款，请登录并查询原领取记录")
             previous = json.loads(saved["quotation"]) if saved else None
             if saved is None or (
                 not saved["user_id"] and previous["order"]["deadline"] < time.time()
