@@ -459,31 +459,6 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
             </p>
           </>
         )}
-
-        {mode !== "agent-id" && (
-          <section className="auth-wallet-card" aria-labelledby="auth-wallet-title">
-            <div className="auth-wallet-card-header">
-              <h2 id="auth-wallet-title">Agentic Wallet</h2>
-              <span className="auth-wallet-badge">Agent ID</span>
-            </div>
-            <p>
-              首次激活领取 <strong>100 次免费记忆调用</strong>。仅承担首次网络 Gas；
-              不激活也可按次付费使用。
-            </p>
-            <button
-              type="button"
-              className="auth-wallet-activate"
-              onClick={() => {
-                setMode("agent-id");
-                setError("");
-                setPassword("");
-                setConfirmPassword("");
-              }}
-            >
-              立即激活，领取免费额度 <span aria-hidden="true">→</span>
-            </button>
-          </section>
-        )}
       </div>
     </main>
   );

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import ChatSelect, { type SelectOption } from "./ChatSelect";
 import type { ProjectSpace } from "./api";
 import {
   executeX402SimOrder,
@@ -12,14 +13,14 @@ type BillingPageProps = {
   onOpenGrants?: () => void;
 };
 
-const COMMON_ORDER_STATUSES: { value: string; label: string }[] = [
-  { value: "", label: "全部状态" },
-  { value: "pending", label: "待支付" },
-  { value: "delivered", label: "已完成" },
-  { value: "settled", label: "待重试" },
-  { value: "failed", label: "支付失败" },
-  { value: "settled_undelivered", label: "待退款" },
-  { value: "cancelled", label: "已取消" },
+const COMMON_ORDER_STATUSES: SelectOption[] = [
+  { value: "", label: "全部状态", dotColor: "#64748b" },
+  { value: "pending", label: "待支付", dotColor: "#d97706" },
+  { value: "delivered", label: "已完成", dotColor: "#16a34a" },
+  { value: "settled", label: "待重试", dotColor: "#2563eb" },
+  { value: "failed", label: "支付失败", dotColor: "#dc2626" },
+  { value: "settled_undelivered", label: "待退款", dotColor: "#ea580c" },
+  { value: "cancelled", label: "已取消", dotColor: "#94a3b8" },
 ];
 
 function formatDateTime(iso: string): string {
@@ -321,22 +322,24 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
         </div>
 
         <div className="usage-order-toolbar">
-          <select
-            aria-label="按订单状态筛选"
+          <ChatSelect
+            label="按订单状态筛选"
             value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
+            options={COMMON_ORDER_STATUSES}
+            placement="below"
+            variant="filter"
+            icon={
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+              </svg>
+            }
+            onChange={(next) => {
+              setStatusFilter(next);
               setPage(1);
             }}
-          >
-            {COMMON_ORDER_STATUSES.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+          />
           {pagination.total > 0 && (
-            <span className="muted">共 {pagination.total} 条订单</span>
+            <span className="usage-order-count-pill">共 {pagination.total} 条订单</span>
           )}
         </div>
 

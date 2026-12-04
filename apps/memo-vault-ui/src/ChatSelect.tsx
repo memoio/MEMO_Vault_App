@@ -1,24 +1,40 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
-type Option = { value: string; label: string };
+export type SelectOption = { value: string; label: string; dotColor?: string };
 type Props = {
   label: string;
   value: string;
-  options: Option[];
+  options: SelectOption[];
   onChange: (value: string) => void;
   disabled?: boolean;
-  icon?: string;
+  icon?: ReactNode;
   prefix?: string;
   placement?: 'above' | 'below';
+  variant?: 'default' | 'filter';
+  placeholder?: string;
+  emptyLabel?: string;
 };
 
-export default function ChatSelect({ label, value, options, onChange, disabled = false, icon, prefix, placement = 'above' }: Props) {
+export default function ChatSelect({
+  label,
+  value,
+  options,
+  onChange,
+  disabled = false,
+  icon,
+  prefix,
+  placement = 'above',
+  variant = 'default',
+  placeholder = 'Select',
+  emptyLabel = 'No options',
+}: Props) {
   const id = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const selected = options.findIndex(option => option.value === value);
+  const selectedOption = selected >= 0 ? options[selected] : undefined;
 
   useEffect(() => {
     if (!open) return;
@@ -69,24 +85,75 @@ export default function ChatSelect({ label, value, options, onChange, disabled =
     }
   }
 
-  return <div className={`chat-select chat-select-${placement} ${prefix ? 'chat-select-project' : ''}`} ref={rootRef}>
-    <button ref={buttonRef} type="button" className="chat-select-trigger" role="combobox"
-      aria-label={label} aria-expanded={open} aria-controls={`${id}-listbox`} aria-haspopup="listbox"
-      aria-activedescendant={open && options[active] ? `${id}-option-${active}` : undefined}
-      disabled={disabled || !options.length} onKeyDown={keyDown}
-      onClick={() => { setActive(selected >= 0 ? selected : 0); setOpen(!open); }}>
-      {icon && <span className="chat-select-icon" aria-hidden="true">{icon}</span>}
-      {prefix && <span className="chat-select-prefix">{prefix}</span>}
-      <span className="chat-select-value">{options[selected]?.label ?? (options.length ? '请选择' : '暂无选项')}</span>
-      <svg className="chat-select-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
-    </button>
-    {open && <div className="chat-select-menu" id={`${id}-listbox`} role="listbox" aria-label={label}>
-      {options.map((option, index) => <div id={`${id}-option-${index}`} role="option" aria-selected={option.value === value}
-        className={`chat-select-option ${index === active ? 'is-active' : ''} ${option.value === value ? 'is-selected' : ''}`}
-        key={option.value} onPointerMove={() => setActive(index)} onClick={() => choose(index)}>
-        <span className="chat-select-option-name">{option.label}</span>
-        {option.value === value && <svg className="chat-select-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.5 8.2 3 3 6-6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>}
-      </div>)}
-    </div>}
-  </div>;
+  return (
+    <div
+      className={`chat-select chat-select-${placement} ${prefix ? 'chat-select-project' : ''} ${variant === 'filter' ? 'chat-select-filter' : ''}`}
+      ref={rootRef}
+    >
+      <button
+        ref={buttonRef}
+        type="button"
+        className="chat-select-trigger"
+        role="combobox"
+        aria-label={label}
+        aria-expanded={open}
+        aria-controls={`${id}-listbox`}
+        aria-haspopup="listbox"
+        aria-activedescendant={open && options[active] ? `${id}-option-${active}` : undefined}
+        disabled={disabled || !options.length}
+        onKeyDown={keyDown}
+        onClick={() => {
+          setActive(selected >= 0 ? selected : 0);
+          setOpen(!open);
+        }}
+      >
+        {icon && <span className="chat-select-icon" aria-hidden="true">{icon}</span>}
+        {prefix && <span className="chat-select-prefix">{prefix}</span>}
+        {selectedOption?.dotColor && (
+          <span
+            className="chat-select-dot"
+            style={{ backgroundColor: selectedOption.dotColor }}
+            aria-hidden="true"
+          />
+        )}
+        <span className="chat-select-value">
+          {selectedOption?.label ?? (options.length ? placeholder : emptyLabel)}
+        </span>
+        <svg className="chat-select-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <div className="chat-select-menu" id={`${id}-listbox`} role="listbox" aria-label={label}>
+          {options.map((option, index) => (
+            <div
+              id={`${id}-option-${index}`}
+              role="option"
+              aria-selected={option.value === value}
+              className={`chat-select-option ${index === active ? 'is-active' : ''} ${option.value === value ? 'is-selected' : ''}`}
+              key={option.value}
+              onPointerMove={() => setActive(index)}
+              onClick={() => choose(index)}
+            >
+              <span className="chat-select-option-main">
+                {option.dotColor && (
+                  <span
+                    className="chat-select-dot"
+                    style={{ backgroundColor: option.dotColor }}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="chat-select-option-name">{option.label}</span>
+              </span>
+              {option.value === value && (
+                <svg className="chat-select-check" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="m3.5 8.2 3 3 6-6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }

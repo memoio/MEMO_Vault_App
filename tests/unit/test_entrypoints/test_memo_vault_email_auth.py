@@ -42,7 +42,12 @@ async def test_email_register_login_logout_and_persistence(tmp_path, monkeypatch
         # Unauthenticated requests are rejected
         assert (await client.get("/api/v1/protected")).status_code == 401
         session0 = (await client.get("/api/v1/auth/session")).json()
-        assert session0 == {"authenticated": False, "csrf_token": None, "user": None}
+        assert session0 == {
+            "authenticated": False,
+            "csrf_token": None,
+            "user": None,
+            "memo_agent_claim": None,
+        }
 
         # Legacy token login endpoint is removed and Bearer secret is rejected
         secret = app.state.owner_security.secret
