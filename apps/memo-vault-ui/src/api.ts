@@ -1,3 +1,4 @@
+import { pickLocale } from "./i18n";
 import { ownerFetch } from "./ownerSession";
 export type FeatureStatus = "not_started" | "ready";
 
@@ -295,7 +296,7 @@ interface Envelope<T> {
 
 async function requestData<T>(response: Response): Promise<T> {
   const contentType = response.headers.get("content-type") ?? "";
-  if (!contentType.includes("json")) throw new Error(`Vault API 返回了非 JSON 响应（HTTP ${response.status}），请检查服务或代理。`);
+  if (!contentType.includes("json")) throw new Error(pickLocale(`Vault API 返回了非 JSON 响应（HTTP ${response.status}），请检查服务或代理。`, `Vault API returned a non-JSON response (HTTP ${response.status}). Check service or proxy.`));
   const body = await response.json();
   if (!response.ok) {
     const detail = body?.detail;
@@ -464,10 +465,10 @@ export async function extractImport(batchId: string): Promise<ExtractionResult> 
   const start = await ownerFetch(`${base}/extract/start`, { method: "POST" });
   if (start.status === 409) {
     const contentType = start.headers.get("content-type") ?? "";
-    if (!contentType.includes("json")) throw new Error(`Vault API 返回了非 JSON 响应（HTTP ${start.status}），请检查服务或代理。`);
+    if (!contentType.includes("json")) throw new Error(pickLocale(`Vault API 返回了非 JSON 响应（HTTP ${start.status}），请检查服务或代理。`, `Vault API returned a non-JSON response (HTTP ${start.status}). Check service or proxy.`));
     const body = await start.json();
     if (body?.detail?.code !== "EXTRACTION_ALREADY_RUNNING") {
-      throw new Error(body?.detail?.message || "无法启动抽取。");
+      throw new Error(body?.detail?.message || pickLocale("无法启动抽取。", "Failed to start extraction."));
     }
   } else {
     await requestData<{ status: string }>(start);
@@ -480,15 +481,15 @@ export async function extractImport(batchId: string): Promise<ExtractionResult> 
     );
     if (state.extraction_result) return state.extraction_result;
     if (state.extraction_status === "failed" || state.extraction_status === "cancelled") {
-      throw new Error(state.error_message || "后台抽取已停止，原文仍已保存。请检查服务日志后重试。");
+      throw new Error(state.error_message || pickLocale("后台抽取已停止，原文仍已保存。请检查服务日志后重试。", "Background extraction stopped; raw files remain archived. Check service logs and retry."));
     }
     if (state.extraction_status === "extracted" || state.extraction_status === "not_started") {
-      if (++terminalWithoutResult >= 4) throw new Error("抽取结果未能保存，请检查批次状态和服务日志。 ");
+      if (++terminalWithoutResult >= 4) throw new Error(pickLocale("抽取结果未能保存，请检查批次状态和服务日志。 ", "Extraction result could not be saved. Check batch status and service logs."));
     } else {
       terminalWithoutResult = 0;
     }
     if (!["queued", "running", "extracted", "not_started"].includes(state.extraction_status)) {
-      throw new Error(`未知抽取状态：${state.extraction_status}`);
+      throw new Error(pickLocale(`未知抽取状态：${state.extraction_status}`, `Unknown extraction status: ${state.extraction_status}`));
     }
   }
 }

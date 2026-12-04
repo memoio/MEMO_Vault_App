@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { ownerFetch } from "./ownerSession";
 import type { ProjectSpace } from "./api";
+import { pickLocale, useI18n } from "./i18n";
+import { ownerFetch } from "./ownerSession";
 import { buildWebReaderHtml, type DataVaultRecordMeta } from "./webReaderTemplate";
 
 interface RecordPage {
@@ -17,7 +18,10 @@ interface Envelope<T> {
 async function jsonData<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await ownerFetch(url, init);
   if (!response.ok) {
-    let message = `Web 数据请求失败：HTTP ${response.status}`;
+    let message = pickLocale(
+      `Web 数据请求失败：HTTP ${response.status}`,
+      `Web Data request failed: HTTP ${response.status}`,
+    );
     try {
       const body = await response.json();
       const detail = body?.detail;
@@ -32,7 +36,7 @@ async function jsonData<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 async function saveBlobDownload(response: Response, fallback: string) {
-  if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}`);
+  if (!response.ok) throw new Error(pickLocale(`下载失败：HTTP ${response.status}`, `Download failed: HTTP ${response.status}`));
   const blob = await response.blob();
   const match = response.headers
     .get("content-disposition")
@@ -51,12 +55,13 @@ function formatSize(bytes: number): string {
     : `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function formatDateTime(value: string): string {
+function formatDateTime(value: string, dateLocale: string): string {
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
+  return Number.isNaN(d.getTime()) ? value : d.toLocaleString(dateLocale);
 }
 
 export default function WebDataExport({ projects }: { projects: ProjectSpace[] }) {
+  const { dateLocale, tr } = useI18n();
   const [projectId, setProjectId] = useState(() => {
     const fromUrl = new URLSearchParams(window.location.search).get("project_id")?.trim();
     return fromUrl || "all";
@@ -140,7 +145,7 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
       { signal: controller.signal },
     )
       .then(async (res) => {
-        if (!res.ok) throw new Error(`HTML 快照读取失败：HTTP ${res.status}`);
+        if (!res.ok) throw new Error(pickLocale(`HTML 快照读取失败：HTTP ${res.status}`, `Failed to load HTML snapshot: HTTP ${res.status}`));
         return res.text();
       })
       .then((htmlText) => {
@@ -175,7 +180,7 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
         `/api/v1/data-vault/records/${encodeURIComponent(record.record_id)}/html?download=1`,
       );
       await saveBlobDownload(response, `${record.record_id}.html`);
-      setNotice(`已开始下载 ${record.record_id}.html`);
+      setNotice(tr(`已开始下载 ${record.record_id}.html`, `Downloading ${record.record_id}.html`));
     } catch (reason) {
       setListError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -198,7 +203,7 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
         }),
       });
       await saveBlobDownload(response, "data-vault-web-export.zip");
-      setNotice(`已打包下载 ${chosenRecords.length} 条 Web 数据（ZIP）。`);
+      setNotice(tr(`已打包下载 ${chosenRecords.length} 条 Web 数据（ZIP）。`, `Downloaded ${chosenRecords.length} Web Data records as ZIP.`));
     } catch (reason) {
       setListError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -209,7 +214,10 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
   async function handleDeleteRecord(record: DataVaultRecordMeta) {
     if (busy) return;
     const ok = window.confirm(
-      `确定永久删除 Web 归档「${record.title}」（${record.record_id}）？\n此操作会同时删除磁盘中的 HTML 快照且无法恢复。`,
+      tr(
+        `确定永久删除 Web 归档「${record.title}」（${record.record_id}）？\n此操作会同时删除磁盘中的 HTML 快照且无法恢复。`,
+        `Permanently delete Web archive "${record.title}" (${record.record_id})?\nThis also removes the HTML snapshot on disk and cannot be undone.`,
+      ),
     );
     if (!ok) return;
     setBusy(true);
@@ -221,7 +229,7 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
         { method: "DELETE" },
       );
       setSelectedIds((prev) => prev.filter((id) => id !== record.record_id));
-      setNotice(`已删除归档 ${record.record_id}。`);
+      setNotice(tr(`已删除归档 ${record.record_id}。`, `Deleted archive ${record.record_id}.`));
       setReloadKey((k) => k + 1);
     } catch (reason) {
       setListError(reason instanceof Error ? reason.message : String(reason));
@@ -234,9 +242,9 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
     if (!rawHtml) return;
     try {
       await navigator.clipboard.writeText(rawHtml);
-      setNotice("已复制原始 HTML5 源码到剪贴板。");
+      setNotice(tr("已复制原始 HTML5 源码到剪贴板。", "Copied raw HTML5 source to clipboard."));
     } catch {
-      setListError("复制失败，请手动选中复制。");
+      setListError(tr("复制失败，请手动选中复制。", "Copy failed. Please select and copy manually."));
     }
   }
 
@@ -247,9 +255,12 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
     <section className="web-export">
       <div className="card-heading">
         <div>
-          <h2>Web 数据（Data Vault）</h2>
+          <h2>{tr("Web 数据（Data Vault）", "Web Data (Data Vault)")}</h2>
           <p className="subtle">
-            浏览并导出由 MEMO Plugins 抓取归档的独立 HTML5 网页快照（不进入正式记忆库或 Knowledge）。
+            {tr(
+              "浏览并导出由 MEMO Plugins 抓取归档的独立 HTML5 网页快照（不进入正式记忆库或 Knowledge）。",
+              "Browse and export standalone HTML5 web snapshots captured by MEMO Plugins (kept separate from Memory Library & Knowledge).",
+            )}
           </p>
         </div>
         <button
@@ -257,13 +268,13 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
           disabled={busy}
           onClick={() => setReloadKey((k) => k + 1)}
         >
-          刷新
+          {tr("刷新", "Refresh")}
         </button>
       </div>
 
       <div className="web-export-filters">
         <label>
-          项目空间
+          {tr("项目空间", "Project Space")}
           <select
             value={projectId}
             onChange={(e) => {
@@ -272,7 +283,7 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
               setSelectedIds([]);
             }}
           >
-            <option value="all">全部项目空间</option>
+            <option value="all">{tr("全部项目空间", "All Project Spaces")}</option>
             {projects.map((item) => (
               <option key={item.project_id} value={item.project_id}>
                 {item.full_path}
@@ -281,18 +292,18 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
           </select>
         </label>
         <label>
-          来源域名
+          {tr("来源域名", "Source Domain")}
           <input
             value={domain}
             onChange={(e) => {
               setDomain(e.target.value);
               setPage(1);
             }}
-            placeholder="例如 huggingface.co"
+            placeholder={tr("例如 huggingface.co", "e.g. huggingface.co")}
           />
         </label>
         <label>
-          采集模式
+          {tr("采集模式", "Capture Mode")}
           <select
             value={captureMode}
             onChange={(e) => {
@@ -300,13 +311,13 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
               setPage(1);
             }}
           >
-            <option value="">全部模式</option>
-            <option value="page">整页采集</option>
-            <option value="selection">选区采集</option>
+            <option value="">{tr("全部模式", "All Modes")}</option>
+            <option value="page">{tr("整页采集", "Full Page")}</option>
+            <option value="selection">{tr("选区采集", "Selection")}</option>
           </select>
         </label>
         <label>
-          关键词搜索
+          {tr("关键词搜索", "Keyword Search")}
           <div className="knowledge-search">
             <input
               value={queryInput}
@@ -317,7 +328,7 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
                   setPage(1);
                 }
               }}
-              placeholder="标题 / URL / 编号"
+              placeholder={tr("标题 / URL / 编号", "Title / URL / ID")}
             />
             <button
               className="secondary-button"
@@ -326,7 +337,7 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
                 setPage(1);
               }}
             >
-              搜索
+              {tr("搜索", "Search")}
             </button>
           </div>
         </label>
@@ -352,8 +363,10 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
             }
           />
           <span>
-            全选本页（共 {result?.total ?? 0} 条 · 已选 {chosenRecords.length} 条 /{" "}
-            {formatSize(totalSelectedBytes)}）
+            {tr(
+              `全选本页（共 ${result?.total ?? 0} 条 · 已选 ${chosenRecords.length} 条 / ${formatSize(totalSelectedBytes)}）`,
+              `Select Page (${result?.total ?? 0} total · ${chosenRecords.length} selected / ${formatSize(totalSelectedBytes)})`,
+            )}
           </span>
         </label>
         <div className="web-batch-actions">
@@ -364,14 +377,14 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
               disabled={busy}
               onChange={(e) => setIncludePayload(e.target.checked)}
             />
-            <span>ZIP 附带 payload.json</span>
+            <span>{tr("ZIP 附带 payload.json", "Include payload.json in ZIP")}</span>
           </label>
           <button
             className="primary-button"
             disabled={busy || chosenRecords.length === 0}
             onClick={() => void handleBatchZip()}
           >
-            {busy ? "处理中…" : `下载所选 ZIP (${chosenRecords.length})`}
+            {busy ? tr("处理中…", "Processing…") : tr(`下载所选 ZIP (${chosenRecords.length})`, `Download Selected ZIP (${chosenRecords.length})`)}
           </button>
         </div>
       </div>
@@ -379,11 +392,11 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
       <div className="web-export-layout">
         <div className="web-record-column">
           {!result && !listError ? (
-            <div className="web-empty-card">正在读取 Data Vault 网页归档…</div>
+            <div className="web-empty-card">{tr("正在读取 Data Vault 网页归档…", "Loading Data Vault web archives…")}</div>
           ) : records.length === 0 ? (
             <div className="web-empty-card">
-              <strong>暂无 Web 数据归档</strong>
-              <span>使用 MEMO Plugins 采集普通网页并授权存入 Data Vault 后，会展示在这里。</span>
+              <strong>{tr("暂无 Web 数据归档", "No Web Data Archives Yet")}</strong>
+              <span>{tr("使用 MEMO Plugins 采集普通网页并授权存入 Data Vault 后，会展示在这里。", "Web pages captured via MEMO Plugins and saved to Data Vault will appear here.")}</span>
             </div>
           ) : (
             <div className="web-record-list">
@@ -399,7 +412,7 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
                     <div className="web-record-top">
                       <input
                         type="checkbox"
-                        aria-label={`选择 ${item.title}`}
+                        aria-label={tr(`选择 ${item.title}`, `Select ${item.title}`)}
                         checked={isChecked}
                         disabled={!item.html_available || busy}
                         onClick={(e) => e.stopPropagation()}
@@ -415,11 +428,11 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
                         <strong className="web-record-title">{item.title}</strong>
                         <small className="web-record-sub">
                           {item.record_id} · {item.project_name} ·{" "}
-                          {item.capture_mode === "selection" ? "选区" : "整页"} ·{" "}
-                          {item.unit_count} 项 · {formatSize(item.html_bytes)}
+                          {item.capture_mode === "selection" ? tr("选区", "Selection") : tr("整页", "Full Page")} ·{" "}
+                          {tr(`${item.unit_count} 项`, `${item.unit_count} blocks`)} · {formatSize(item.html_bytes)}
                         </small>
                         <small className="web-record-url">
-                          {item.domain || item.source_url} · {formatDateTime(item.created_at)}
+                          {item.domain || item.source_url} · {formatDateTime(item.created_at, dateLocale)}
                         </small>
                       </div>
                     </div>
@@ -439,10 +452,13 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
                   setPage(page - 1);
                 }}
               >
-                上一页
+                {tr("上一页", "Previous")}
               </button>
               <span className="subtle">
-                第 {page} / {Math.max(1, Math.ceil(result.total / result.page_size))} 页
+                {tr(
+                  `第 ${page} / ${Math.max(1, Math.ceil(result.total / result.page_size))} 页`,
+                  `Page ${page} of ${Math.max(1, Math.ceil(result.total / result.page_size))}`,
+                )}
               </span>
               <button
                 className="secondary-button"
@@ -452,7 +468,7 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
                   setPage(page + 1);
                 }}
               >
-                下一页
+                {tr("下一页", "Next")}
               </button>
             </div>
           ) : null}
@@ -460,7 +476,7 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
 
         <div className="web-preview-panel">
           {!activeRecord ? (
-            <div className="web-empty-card">选择左侧一条 Web 归档以查看 HTML5 模板预览。</div>
+            <div className="web-empty-card">{tr("选择左侧一条 Web 归档以查看 HTML5 模板预览。", "Select a Web archive on the left to inspect its HTML5 reader preview.")}</div>
           ) : (
             <>
               <div className="web-preview-toolbar">
@@ -469,13 +485,13 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
                     className={viewMode === "reader" ? "selected" : ""}
                     onClick={() => setViewMode("reader")}
                   >
-                    阅读模板预览
+                    {tr("阅读模板预览", "Reader Preview")}
                   </button>
                   <button
                     className={viewMode === "source" ? "selected" : ""}
                     onClick={() => setViewMode("source")}
                   >
-                    HTML5 源码
+                    {tr("HTML5 源码", "HTML5 Source")}
                   </button>
                 </div>
                 <div className="web-preview-actions">
@@ -485,14 +501,14 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    打开原网页 ↗
+                    {tr("打开原网页 ↗", "Open Original URL ↗")}
                   </a>
                   {viewMode === "source" && rawHtml ? (
                     <button
                       className="secondary-button"
                       onClick={() => void handleCopySource()}
                     >
-                      复制源码
+                      {tr("复制源码", "Copy Source")}
                     </button>
                   ) : null}
                   <button
@@ -500,27 +516,27 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
                     disabled={!activeRecord.html_available || busy}
                     onClick={() => void handleDownloadHtml(activeRecord)}
                   >
-                    下载 HTML
+                    {tr("下载 HTML", "Download HTML")}
                   </button>
                   <button
                     className="secondary-button danger-button"
                     disabled={busy}
                     onClick={() => void handleDeleteRecord(activeRecord)}
                   >
-                    删除归档
+                    {tr("删除归档", "Delete Archive")}
                   </button>
                 </div>
               </div>
 
               {previewLoading ? (
-                <div className="web-empty-card">正在加载 HTML5 快照…</div>
+                <div className="web-empty-card">{tr("正在加载 HTML5 快照…", "Loading HTML5 snapshot…")}</div>
               ) : previewError ? (
                 <div className="notice error" role="alert">
                   {previewError}
                 </div>
               ) : viewMode === "reader" && readerHtml ? (
                 <iframe
-                  title={`Web 预览：${activeRecord.title}`}
+                  title={tr(`Web 预览：${activeRecord.title}`, `Web Preview: ${activeRecord.title}`)}
                   className="web-reader-frame"
                   sandbox="allow-popups allow-popups-to-escape-sandbox"
                   srcDoc={readerHtml}
@@ -528,7 +544,7 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
               ) : rawHtml ? (
                 <pre className="web-source-pre">{rawHtml}</pre>
               ) : (
-                <div className="web-empty-card">暂无可预览的 HTML 内容。</div>
+                <div className="web-empty-card">{tr("暂无可预览的 HTML 内容。", "No HTML content available for preview.")}</div>
               )}
             </>
           )}

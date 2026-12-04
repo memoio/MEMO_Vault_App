@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { claudeRequest, type ClaudeContent } from './api';
+import { pickLocale } from './i18n';
 import type { Dispatch, SetStateAction } from 'react';
 
 export function useKnowledgeDeliveryPolling(
@@ -18,9 +19,9 @@ export function useKnowledgeDeliveryPolling(
           const job = await claudeRequest<{ status: string; target_id?: string | null; error_message?: string | null }>(`imports/${batchId}/documents/${id}/deliver/status`);
           if (disposed) return;
           const status = ({ queued: 'delivery_queued', submitting: 'delivery_running', reconciling: 'delivery_reconciling', unknown: 'delivery_unknown', failed: 'delivery_rejected', delivered: 'delivered' } as Record<string, string>)[job.status];
-          if (!status) throw new Error(`未知投递状态：${job.status}`);
+          if (!status) throw new Error(pickLocale(`未知投递状态：${job.status}`, `Unknown delivery status: ${job.status}`));
           setContent(current => current && ({ ...current, documents: current.documents.map(item => item.record_id === id ? { ...item, status, target_id: job.target_id ?? item.target_id } : item) }));
-          if (job.status === 'failed' || job.status === 'unknown') setError(job.error_message || 'Knowledge 投递未完成，请检查状态。');
+          if (job.status === 'failed' || job.status === 'unknown') setError(job.error_message || pickLocale('Knowledge 投递未完成，请检查状态。', 'Knowledge delivery incomplete. Please check status.'));
         } catch (error) {
           if (!disposed) setError(error instanceof Error ? error.message : String(error));
         }

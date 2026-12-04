@@ -1,3 +1,4 @@
+import { pickLocale } from './i18n';
 import { ownerFetch } from './ownerSession';
 import type { PackKind, PackExportRequest } from './api';
 
@@ -28,7 +29,7 @@ export interface AuditRow { id: string; operation: string; transport: string; cr
 async function request<T>(path: string, method = 'GET', body?: unknown, requestKey?: string): Promise<T> {
   const response = await ownerFetch(`/api/v1${path}`, { method, headers: { 'Content-Type': 'application/json', ...(requestKey ? { 'Idempotency-Key': requestKey } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const contentType = response.headers.get('content-type') ?? '';
-  if (!contentType.includes('json')) throw new Error(`Vault API 返回了非 JSON 响应（HTTP ${response.status}），请检查服务日志或代理。`);
+  if (!contentType.includes('json')) throw new Error(pickLocale(`Vault API 返回了非 JSON 响应（HTTP ${response.status}），请检查服务日志或代理。`, `Vault API returned a non-JSON response (HTTP ${response.status}). Check service logs or proxy.`));
   const result = await response.json();
   if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : result.detail?.message ?? `HTTP ${response.status}`);
   return result.data as T;
@@ -48,7 +49,7 @@ export async function listGrants(bucket: 'all' | 'active' | 'history', limit: nu
       return { items: page.items, total: page.total!, limit: page.limit ?? limit, offset: page.offset ?? offset };
     }
   }
-  throw new Error('授权列表响应格式无效，请刷新 Vault 服务后重试。');
+  throw new Error(pickLocale('授权列表响应格式无效，请刷新 Vault 服务后重试。', 'Invalid grant list response format. Restart Vault service and retry.'));
 }
 export const getGrantCredential = (id: string) => request<{ token: string }>(`/grants/${encodeURIComponent(id)}/credential`, 'POST');
 export const verifyGrantToken = (id: string, token: string) => request<{ matches: boolean }>(`/grants/${encodeURIComponent(id)}/verify-token`, 'POST', { token });
@@ -74,6 +75,6 @@ export async function callGateway(token: string, operation: GatewayOperation, bo
     body: JSON.stringify({ token, operation, body }),
   });
   const envelope = await response.json();
-  if (!response.ok) throw new Error(envelope?.detail?.message ?? envelope?.detail ?? `请求失败 (${response.status})`);
+  if (!response.ok) throw new Error(envelope?.detail?.message ?? envelope?.detail ?? pickLocale(`请求失败 (${response.status})`, `Request failed (${response.status})`));
   return envelope.data as { ok: boolean; status: number; receipt: string | null; result: unknown };
 }

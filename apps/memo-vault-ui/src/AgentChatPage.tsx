@@ -1,7 +1,8 @@
 import ChatSelect from './ChatSelect';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { ownerFetch } from './ownerSession';
 import type { ProjectSpace } from './api';
+import { pickLocale, useI18n } from './i18n';
+import { ownerFetch } from './ownerSession';
 import './agentChat.css';
 
 type Model = { id: string; name: string; agent_id: string; agent_name: string };
@@ -69,59 +70,6 @@ const modelLabels: Record<string, string> = {
   'qwen-2': 'Qwen3.5-0.8B-s',
   'qwen-3': 'Qwen3.5-0.8B-a',
 };
-const eventLabels: Record<string, string> = {
-  retrieving_context: '检索项目记忆',
-  context_ready: '参考资料就绪',
-  context_partial: '部分来源降级',
-  context_failed: '项目检索失败',
-  framework_started: '框架已启动',
-  model_request: '请求本地模型',
-  framework_completed: '运行完成',
-};
-
-function messageName(m: Message): string {
-  const version = m.framework_version;
-  if (version) {
-    if (version.startsWith('OpenHands')) return 'OpenHands';
-    if (version.startsWith('SWE-agent')) return 'SWE-agent';
-    if (version.startsWith('AgentLab')) return 'AgentLab';
-    return version;
-  }
-  return m.agent_id === 'openhands'
-    ? 'OpenHands（历史模型调用）'
-    : m.agent_id === 'swe'
-      ? 'SWE（历史模型调用）'
-      : m.agent_id === 'agentlab'
-        ? 'AgentLab（历史模型调用）'
-        : 'Default Agent';
-}
-
-function pendingStageText(m: Message): string {
-  const last = m.events?.[m.events.length - 1];
-  if (!last) return '任务已提交，正在后台处理或等待排队…';
-  if (last.type === 'retrieving_context') return '正在检索当前项目及子项目的正式记忆与 Knowledge…';
-  if (last.type === 'context_ready' || last.type === 'context_partial') return '已整理项目参考资料，正在等待本地模型回复…';
-  if (last.type === 'model_request') return '正在等待本地模型生成回复…';
-  return '后台生成中或等待排队，可切换会话或页面…';
-}
-
-function contextSummaryLabel(meta: ContextMeta): string {
-  if (meta.status === 'disabled') return '未启用项目记忆';
-  if (meta.status === 'failed') return '项目记忆检索失败';
-  const available = meta.sources.filter((s) => s.available !== false);
-  const memCount = available.filter((s) => s.source_type === 'memory').length;
-  const knCount = available.filter((s) => s.source_type === 'knowledge').length;
-  if (meta.status === 'partial_failure') {
-    return available.length > 0
-      ? `部分来源失败 · 已参考 ${available.length} 条`
-      : '部分来源检索失败 · 无可用参考';
-  }
-  if (available.length === 0) return '未命中相关项目资料';
-  const parts: string[] = [];
-  if (memCount > 0) parts.push(`${memCount} 条正式记忆`);
-  if (knCount > 0) parts.push(`${knCount} 条 Knowledge`);
-  return `已参考 ${parts.join(' · ')}`;
-}
 
 function saveSelection(id: string, selection: Selection) {
   try {
@@ -161,11 +109,12 @@ function readBoolStorage(key: string, fallback: boolean): boolean {
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await ownerFetch(`/api/v1/agent-chat${path}`, init);
   const b = await r.json();
-  if (!r.ok) throw new Error(typeof b.detail === 'string' ? b.detail : '请求失败');
+  if (!r.ok) throw new Error(typeof b.detail === 'string' ? b.detail : pickLocale('请求失败', 'Request failed'));
   return b.data as T;
 }
 
 export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }) {
+  const { tr } = useI18n();
   const [project, setProject] = useState('');
   const [models, setModels] = useState<Model[]>([]);
   const [model, setModel] = useState('qwen');
@@ -189,6 +138,60 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
   const [deleteBusy, setDeleteBusy] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
   const [uploadingFile, setUploadingFile] = useState(false);
+
+  const eventLabels: Record<string, string> = {
+    retrieving_context: tr('检索项目记忆', 'Retrieving Context'),
+    context_ready: tr('参考资料就绪', 'Context Ready'),
+    context_partial: tr('部分来源降级', 'Partial Context'),
+    context_failed: tr('项目检索失败', 'Retrieval Failed'),
+    framework_started: tr('框架已启动', 'Framework Started'),
+    model_request: tr('请求本地模型', 'Querying Local Model'),
+    framework_completed: tr('运行完成', 'Completed'),
+  };
+
+  function messageName(m: Message): string {
+    const version = m.framework_version;
+    if (version) {
+      if (version.startsWith('OpenHands')) return 'OpenHands';
+      if (version.startsWith('SWE-agent')) return 'SWE-agent';
+      if (version.startsWith('AgentLab')) return 'AgentLab';
+      return version;
+    }
+    return m.agent_id === 'openhands'
+      ? tr('OpenHands（历史模型调用）', 'OpenHands (Legacy Run)')
+      : m.agent_id === 'swe'
+        ? tr('SWE（历史模型调用）', 'SWE (Legacy Run)')
+        : m.agent_id === 'agentlab'
+          ? tr('AgentLab（历史模型调用）', 'AgentLab (Legacy Run)')
+          : 'Default Agent';
+  }
+
+  function pendingStageText(m: Message): string {
+    const last = m.events?.[m.events.length - 1];
+    if (!last) return tr('任务已提交，正在后台处理或等待排队…', 'Task submitted; queued or running in background…');
+    if (last.type === 'retrieving_context') return tr('正在检索当前项目及子项目的正式记忆与 Knowledge…', 'Retrieving canonical memories and Knowledge in project subtree…');
+    if (last.type === 'context_ready' || last.type === 'context_partial') return tr('已整理项目参考资料，正在等待本地模型回复…', 'Project references assembled; awaiting local model response…');
+    if (last.type === 'model_request') return tr('正在等待本地模型生成回复…', 'Generating response from local model…');
+    return tr('后台生成中或等待排队，可切换会话或页面…', 'Generating in background; safe to switch sessions or pages…');
+  }
+
+  function contextSummaryLabel(meta: ContextMeta): string {
+    if (meta.status === 'disabled') return tr('未启用项目记忆', 'Project Memory Off');
+    if (meta.status === 'failed') return tr('项目记忆检索失败', 'Retrieval Failed');
+    const available = meta.sources.filter((s) => s.available !== false);
+    const memCount = available.filter((s) => s.source_type === 'memory').length;
+    const knCount = available.filter((s) => s.source_type === 'knowledge').length;
+    if (meta.status === 'partial_failure') {
+      return available.length > 0
+        ? tr(`部分来源失败 · 已参考 ${available.length} 条`, `Partial failure · ${available.length} refs used`)
+        : tr('部分来源检索失败 · 无可用参考', 'Partial failure · No refs available');
+    }
+    if (available.length === 0) return tr('未命中相关项目资料', 'No matching project refs');
+    const parts: string[] = [];
+    if (memCount > 0) parts.push(tr(`${memCount} 条正式记忆`, `${memCount} memories`));
+    if (knCount > 0) parts.push(tr(`${knCount} 条 Knowledge`, `${knCount} Knowledge docs`));
+    return tr(`已参考 ${parts.join(' · ')}`, `Referenced ${parts.join(' · ')}`);
+  }
 
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -267,7 +270,10 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
               setRetrievalAlert(
                 last.context_meta?.error_message ||
                   last.content ||
-                  '项目记忆检索失败，已中止本轮回答。可重试或关闭「使用项目记忆」后继续。',
+                  pickLocale(
+                    '项目记忆检索失败，已中止本轮回答。可重试或关闭「使用项目记忆」后继续。',
+                    'Project memory retrieval failed; response aborted. Retry or turn off "Use Project Memory".',
+                  ),
               );
             }
           }
@@ -345,7 +351,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
 
   async function removeSession(session: Session) {
     if (busy || deleteBusy) return;
-    if (!window.confirm(`确定删除会话“${session.title}”吗？该会话的所有消息也将删除，无法撤销。`)) return;
+    if (!window.confirm(tr(`确定删除会话“${session.title}”吗？该会话的所有消息也将删除，无法撤销。`, `Delete session "${session.title}" and all its messages? This cannot be undone.`))) return;
     setDeleteBusy(session.id);
     setError('');
     try {
@@ -363,7 +369,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
       }
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '删除会话失败');
+      setError(e instanceof Error ? e.message : tr('删除会话失败', 'Failed to delete session'));
     } finally {
       setDeleteBusy(null);
     }
@@ -373,7 +379,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
     if (!detail || renameBusy) return;
     const title = titleDraft.trim();
     if (!title || title.length > 100) {
-      setError('会话名称须为 1 到 100 个字符');
+      setError(tr('会话名称须为 1 到 100 个字符', 'Session title must be 1–100 characters'));
       return;
     }
     setRenameBusy(true);
@@ -388,7 +394,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
       setError('');
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '重命名失败');
+      setError(e instanceof Error ? e.message : tr('重命名失败', 'Failed to rename session'));
     } finally {
       setRenameBusy(false);
     }
@@ -408,11 +414,11 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         const detailObj = typeof body.detail === 'object' ? body.detail : undefined;
-        throw new Error(detailObj?.message || (typeof body.detail === 'string' ? body.detail : '附件解析失败'));
+        throw new Error(detailObj?.message || (typeof body.detail === 'string' ? body.detail : tr('附件解析失败', 'Failed to parse attachment')));
       }
       setAttachments((prev) => [...prev, body.data as UploadedAttachment]);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '附件上传失败');
+      setError(e instanceof Error ? e.message : tr('附件上传失败', 'Attachment upload failed'));
     } finally {
       setUploadingFile(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -446,8 +452,8 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
             id: 'assistant-pending',
             role: 'assistant',
             content: useProjectContext
-              ? '正在检索当前项目及子项目的正式记忆与 Knowledge…'
-              : '任务已提交，正在后台生成或等待排队…',
+              ? tr('正在检索当前项目及子项目的正式记忆与 Knowledge…', 'Retrieving canonical memories and Knowledge in project subtree…')
+              : tr('任务已提交，正在后台生成或等待排队…', 'Task submitted; generating in background…'),
             status: 'pending',
             model_id: model,
             use_project_context: useProjectContext,
@@ -500,11 +506,13 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
   return (
     <section className="agent-chat-workspace">
       <div className="agent-chat-toolbar">
-        <strong>对话空间</strong>
+        <strong>{tr('对话空间', 'Workspace')}</strong>
         <ChatSelect
-          label="选择项目空间"
+          label={tr('选择项目空间', 'Select project space')}
           prefix="Chat in"
           placement="below"
+          placeholder={tr('请选择', 'Select')}
+          emptyLabel={tr('暂无选项', 'No options')}
           value={project}
           disabled={busy || !projects.length}
           options={projects.map((p) => ({ value: p.project_id, label: p.name }))}
@@ -519,7 +527,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
             setRetrievalAlert('');
           }}
         />
-        <span>本地模型 · 文本对话 · 支持项目记忆 RAG</span>
+        <span>{tr('本地模型 · 文本对话 · 支持项目记忆 RAG', 'Local Models · Text Chat · Project Memory RAG')}</span>
       </div>
       {error && (
         <div className="notice error" role="alert">
@@ -530,20 +538,20 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
         <aside className="agent-chat-sessions">
           <div className="agent-sessions-heading">
             <strong>Sessions</strong>
-            <small>对话记录</small>
+            <small>{tr('对话记录', 'History')}</small>
           </div>
           <button className="agent-new" disabled={!project || busy} onClick={() => void create()}>
-            ＋ 新建对话
+            {tr('＋ 新建对话', '+ New Chat')}
           </button>
           <input
-            aria-label="搜索会话标题"
-            placeholder="搜索会话标题"
+            aria-label={tr('搜索会话标题', 'Search session titles')}
+            placeholder={tr('搜索会话标题', 'Search sessions…')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
           <div className="agent-session-list">
             {sessions.length === 0 ? (
-              <p>暂无对话记录</p>
+              <p>{tr('暂无对话记录', 'No sessions yet')}</p>
             ) : (
               sessions.map((s) => (
                 <div className={`agent-session-row ${detail?.id === s.id ? 'active' : ''}`} key={s.id}>
@@ -555,13 +563,13 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                     <strong>{s.title}</strong>
                     <small>
                       {projects.find((p) => p.project_id === s.project_id)?.name ?? s.project_id} · {s.updated_at}
-                      {!!s.generating && <span className="agent-session-running"> · 后台生成中</span>}
+                      {!!s.generating && <span className="agent-session-running">{tr(' · 后台生成中', ' · Generating')}</span>}
                     </small>
                   </button>
                   <button
                     className="agent-session-delete"
-                    aria-label={`删除会话 ${s.title}`}
-                    title={s.generating ? '会话正在生成，完成后可删除' : '删除会话'}
+                    aria-label={tr(`删除会话 ${s.title}`, `Delete session ${s.title}`)}
+                    title={s.generating ? tr('会话正在生成，完成后可删除', 'Wait for generation to finish before deleting') : tr('删除会话', 'Delete session')}
                     disabled={busy || !!deleteBusy || !!s.generating}
                     onClick={() => void removeSession(s)}
                   >
@@ -596,7 +604,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                   }}
                 >
                   <input
-                    aria-label="会话名称"
+                    aria-label={tr('会话名称', 'Session title')}
                     autoFocus
                     maxLength={100}
                     value={titleDraft}
@@ -606,20 +614,20 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                     }}
                   />
                   <button type="submit" disabled={renameBusy}>
-                    保存
+                    {tr('保存', 'Save')}
                   </button>
                   <button type="button" onClick={() => setRenaming(false)}>
-                    取消
+                    {tr('取消', 'Cancel')}
                   </button>
                 </form>
               ) : (
                 <>
-                  <strong>{detail?.title ?? '新对话'}</strong>
+                  <strong>{detail?.title ?? tr('新对话', 'New Chat')}</strong>
                   {detail && (
                     <button
                       className="agent-rename"
-                      aria-label="重命名会话"
-                      title="重命名会话"
+                      aria-label={tr('重命名会话', 'Rename session')}
+                      title={tr('重命名会话', 'Rename session')}
                       disabled={busy}
                       onClick={() => {
                         setTitleDraft(detail.title);
@@ -645,15 +653,15 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                 </>
               )}
             </div>
-            <span>会话保存在本机</span>
+            <span>{tr('会话保存在本机', 'Stored locally')}</span>
           </div>
           <div className="agent-messages">
             {!detail?.messages.length ? (
               <div className="agent-welcome">
                 <div className="agent-welcome-icon">✦</div>
-                <h2>对话 Agent</h2>
-                <p>选择项目和模型，开始一段结合项目记忆的本地对话。</p>
-                <small>开启「使用项目记忆」后，将自动检索当前项目及子项目下已确认的正式记忆与 Knowledge。</small>
+                <h2>{tr('对话 Agent', 'Chat Agent')}</h2>
+                <p>{tr('选择项目和模型，开始一段结合项目记忆的本地对话。', 'Select a project and local model to chat with your personal memory context.')}</p>
+                <small>{tr('开启「使用项目记忆」后，将自动检索当前项目及子项目下已确认的正式记忆与 Knowledge。', 'When "Use Project Memory" is enabled, canonical memories and Knowledge docs in the current project subtree are retrieved automatically.')}</small>
               </div>
             ) : (
               detail.messages.map((m, index) => {
@@ -672,7 +680,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                           <span className="agent-context-icon" aria-hidden="true">
                             ◈
                           </span>
-                          <span>本次提供给模型的参考内容</span>
+                          <span>{tr('本次提供给模型的参考内容', 'Context Provided to Model')}</span>
                           <span className="agent-context-badge">{contextSummaryLabel(meta)}</span>
                           <svg className="agent-run-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                             <path
@@ -687,16 +695,16 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                         <div className="agent-context-body">
                           {meta.error_message && <p className="agent-context-note warn">{meta.error_message}</p>}
                           {meta.status === 'disabled' && (
-                            <p className="agent-context-note">本轮未启用项目记忆，模型仅基于对话内容回答。</p>
+                            <p className="agent-context-note">{tr('本轮未启用项目记忆，模型仅基于对话内容回答。', 'Project memory was disabled for this turn; answered from chat context only.')}</p>
                           )}
                           {meta.status === 'empty' && (
                             <p className="agent-context-note">
-                              在当前项目及子项目空间中未命中相关正式记忆或 Knowledge。
+                              {tr('在当前项目及子项目空间中未命中相关正式记忆或 Knowledge。', 'No matching canonical memories or Knowledge found in this project subtree.')}
                             </p>
                           )}
                           {memorySources.length > 0 && (
                             <div className="agent-context-group">
-                              <div className="agent-context-group-title">正式记忆（{memorySources.length}）</div>
+                              <div className="agent-context-group-title">{tr(`正式记忆（${memorySources.length}）`, `Canonical Memories (${memorySources.length})`)}</div>
                               {memorySources.map((src) => (
                                 <div
                                   className={`agent-context-item ${src.available === false ? 'unavailable' : ''}`}
@@ -706,7 +714,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                                     <strong>{src.title}</strong>
                                     <span className="agent-context-project">{src.project_name}</span>
                                     {src.available === false && (
-                                      <span className="agent-context-unavailable">来源已变更或不可用</span>
+                                      <span className="agent-context-unavailable">{tr('来源已变更或不可用', 'Source changed or unavailable')}</span>
                                     )}
                                   </div>
                                   <p>{src.snippet}</p>
@@ -717,7 +725,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                           {knowledgeSources.length > 0 && (
                             <div className="agent-context-group">
                               <div className="agent-context-group-title">
-                                Knowledge 文档（{knowledgeSources.length}）
+                                {tr(`Knowledge 文档（${knowledgeSources.length}）`, `Knowledge Docs (${knowledgeSources.length})`)}
                               </div>
                               {knowledgeSources.map((src) => (
                                 <div
@@ -728,7 +736,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                                     <strong>{src.title}</strong>
                                     <span className="agent-context-project">{src.project_name}</span>
                                     {src.available === false && (
-                                      <span className="agent-context-unavailable">来源已变更或不可用</span>
+                                      <span className="agent-context-unavailable">{tr('来源已变更或不可用', 'Source changed or unavailable')}</span>
                                     )}
                                   </div>
                                   <p>{src.snippet}</p>
@@ -737,7 +745,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                             </div>
                           )}
                           {meta.trimmed && (
-                            <p className="agent-context-footnote">部分低优先级参考片段已按模型上下文预算裁剪。</p>
+                            <p className="agent-context-footnote">{tr('部分低优先级参考片段已按模型上下文预算裁剪。', 'Lower-priority reference snippets were trimmed to fit the context budget.')}</p>
                           )}
                         </div>
                       </details>
@@ -748,7 +756,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                           <span className="agent-run-icon" aria-hidden="true">
                             ⌁
                           </span>
-                          <span>运行详情</span>
+                          <span>{tr('运行详情', 'Run Details')}</span>
                           <svg className="agent-run-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                             <path
                               d="m4 6 4 4 4-4"
@@ -784,7 +792,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                           )
                         }
                       >
-                        重新编辑并发送
+                        {tr('重新编辑并发送', 'Edit & Resend')}
                       </button>
                     )}
                   </article>
@@ -795,13 +803,23 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
           {showRagNotice && (
             <div className="agent-rag-banner" role="note">
               <div className="agent-rag-banner-text">
-                <strong>项目记忆已默认开启：</strong>
-                对话时会自动检索当前项目及其子项目下<strong>已确认的正式记忆</strong>与{' '}
-                <strong>Knowledge 文档</strong>作为参考，不会读取未审核候选、其他无关项目或 Web
-                归档；可随时点击下方开关关闭。
+                {tr(
+                  <>
+                    <strong>项目记忆已默认开启：</strong>
+                    对话时会自动检索当前项目及其子项目下<strong>已确认的正式记忆</strong>与{' '}
+                    <strong>Knowledge 文档</strong>作为参考，不会读取未审核候选、其他无关项目或 Web
+                    归档；可随时点击下方开关关闭。
+                  </>,
+                  <>
+                    <strong>Project Memory is enabled by default:</strong> Chats automatically retrieve{' '}
+                    <strong>confirmed canonical memories</strong> and <strong>Knowledge docs</strong> from the
+                    current project subtree—excluding unreviewed candidates, unrelated projects, and Web
+                    archives. Toggle off anytime below.
+                  </>,
+                )}
               </div>
               <button type="button" className="agent-rag-banner-close" onClick={dismissRagNotice}>
-                我知道了
+                {tr('我知道了', 'Got it')}
               </button>
             </div>
           )}
@@ -816,11 +834,11 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                 {attachments.map((att) => (
                   <span key={att.attachment_id} className="agent-attachment-chip">
                     <span>
-                      📎 {att.filename} ({att.char_count} 字{att.truncated ? '，已截断' : ''})
+                      📎 {att.filename} ({tr(`${att.char_count} 字${att.truncated ? '，已截断' : ''}`, `${att.char_count} chars${att.truncated ? ', truncated' : ''}`)})
                     </span>
                     <button
                       type="button"
-                      aria-label={`移除附件 ${att.filename}`}
+                      aria-label={tr(`移除附件 ${att.filename}`, `Remove attachment ${att.filename}`)}
                       onClick={() =>
                         setAttachments((prev) => prev.filter((item) => item.attachment_id !== att.attachment_id))
                       }
@@ -834,8 +852,8 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
             <textarea
               ref={textAreaRef}
               rows={2}
-              aria-label="输入消息"
-              placeholder="输入消息…（Enter 发送，Shift + Enter 换行）"
+              aria-label={tr('输入消息', 'Message input')}
+              placeholder={tr('输入消息…（Enter 发送，Shift + Enter 换行）', 'Type a message… (Enter to send, Shift + Enter for newline)')}
               value={text}
               disabled={busy}
               onChange={(e) => setText(e.target.value)}
@@ -843,8 +861,10 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
             />
             <div className="agent-composer-actions">
               <ChatSelect
-                label="选择模型"
+                label={tr('选择模型', 'Select model')}
                 icon="✦"
+                placeholder={tr('请选择', 'Select')}
+                emptyLabel={tr('暂无选项', 'No options')}
                 value={model}
                 disabled={busy}
                 options={models.map((m) => ({ value: m.id, label: modelLabels[m.id] ?? m.name }))}
@@ -854,8 +874,10 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                 }}
               />
               <ChatSelect
-                label="选择 Agent"
+                label={tr('选择 Agent', 'Select Agent')}
                 icon="◇"
+                placeholder={tr('请选择', 'Select')}
+                emptyLabel={tr('暂无选项', 'No options')}
                 value={agent}
                 disabled={busy}
                 options={[
@@ -877,18 +899,18 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                   className={`agent-rag-switch ${useProjectContext ? 'is-on' : 'is-off'}`}
                   disabled={busy}
                   onClick={toggleProjectContext}
-                  title={useProjectContext ? '已开启：检索当前项目及子项目记忆与 Knowledge' : '已关闭：仅使用普通对话'}
+                  title={useProjectContext ? tr('已开启：检索当前项目及子项目记忆与 Knowledge', 'Enabled: Retrieve memories & Knowledge in current project subtree') : tr('已关闭：仅使用普通对话', 'Disabled: Standard chat without project memory')}
                 >
                   <span className="agent-rag-switch-track" aria-hidden="true">
                     <span className="agent-rag-switch-thumb" />
                   </span>
-                  <span className="agent-rag-switch-label">使用项目记忆</span>
+                  <span className="agent-rag-switch-label">{tr('使用项目记忆', 'Use Project Memory')}</span>
                 </button>
                 <button
                   type="button"
                   className="agent-rag-help"
-                  aria-label="查看项目记忆说明"
-                  title="查看项目记忆说明"
+                  aria-label={tr('查看项目记忆说明', 'About Project Memory')}
+                  title={tr('查看项目记忆说明', 'About Project Memory')}
                   onClick={() => setShowRagNotice((v) => !v)}
                 >
                   ?
@@ -904,8 +926,8 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
               <button
                 type="button"
                 className="agent-attachment"
-                title={uploadingFile ? '正在解析附件…' : '上传附件（支持 txt / md / docx / html / json / csv / 代码文件）'}
-                aria-label="上传附件"
+                title={uploadingFile ? tr('正在解析附件…', 'Parsing attachment…') : tr('上传附件（支持 txt / md / docx / html / json / csv / 代码文件）', 'Attach file (txt / md / docx / html / json / csv / code)')}
+                aria-label={tr('上传附件', 'Upload attachment')}
                 disabled={busy || uploadingFile}
                 onClick={() => fileInputRef.current?.click()}
               >
@@ -925,9 +947,9 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
               </button>
               <button
                 className="agent-send"
-                aria-label="发送消息"
+                aria-label={tr('发送消息', 'Send message')}
                 disabled={busy || pending || !text.trim() || !current}
-                title={pending ? '当前会话正在生成，可切换到其他会话' : '发送消息'}
+                title={pending ? tr('当前会话正在生成，可切换到其他会话', 'Current session is generating; switch to another session if needed') : tr('发送消息', 'Send message')}
                 onClick={() => void send()}
               >
                 ➤

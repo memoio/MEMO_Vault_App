@@ -1,3 +1,5 @@
+import { getCurrentLocale, pickLocale } from "./i18n";
+
 export interface DataVaultRecordMeta {
   record_id: string;
   project_id: string;
@@ -223,11 +225,15 @@ const READER_STYLES = `
 `;
 
 export function buildWebReaderHtml(rawHtml: string, record: DataVaultRecordMeta): string {
-  const modeLabel = record.capture_mode === "selection" ? "选区采集" : "整页采集";
+  const modeLabel =
+    record.capture_mode === "selection"
+      ? pickLocale("选区采集", "Selection Capture")
+      : pickLocale("整页采集", "Full-Page Capture");
   const bodyHtml = extractBodyInner(rawHtml);
   const safeBase = escapeHtml(record.source_url);
+  const htmlLang = getCurrentLocale() === "zh" ? "zh-CN" : "en";
   return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${htmlLang}">
 <head>
   <meta charset="utf-8">
   <title>${escapeHtml(record.title)}</title>
@@ -239,15 +245,15 @@ export function buildWebReaderHtml(rawHtml: string, record: DataVaultRecordMeta)
     <h1 class="memo-reader-title">${escapeHtml(record.title)}</h1>
     <div class="memo-reader-badges">
       <span class="memo-badge">${escapeHtml(record.record_id)}</span>
-      <span class="memo-badge muted">项目：${escapeHtml(record.project_path || record.project_name)}</span>
+      <span class="memo-badge muted">${pickLocale("项目：", "Project: ")}${escapeHtml(record.project_path || record.project_name)}</span>
       <span class="memo-badge muted">${modeLabel}</span>
-      <span class="memo-badge muted">${record.unit_count} 条内容块</span>
+      <span class="memo-badge muted">${record.unit_count} ${pickLocale("条内容块", "blocks")}</span>
       ${record.domain ? `<span class="memo-badge muted">${escapeHtml(record.domain)}</span>` : ""}
     </div>
     <p class="memo-reader-meta">
-      来源链接：<a href="${safeBase}" target="_blank" rel="noopener noreferrer">${safeBase}</a><br>
-      采集时间：${escapeHtml(formatDate(record.captured_at))}
-      ${record.capture_scope ? `<br>采集范围：${escapeHtml(record.capture_scope)}` : ""}
+      ${pickLocale("来源链接：", "Source URL: ")}<a href="${safeBase}" target="_blank" rel="noopener noreferrer">${safeBase}</a><br>
+      ${pickLocale("采集时间：", "Captured at: ")}${escapeHtml(formatDate(record.captured_at))}
+      ${record.capture_scope ? `<br>${pickLocale("采集范围：", "Scope: ")}${escapeHtml(record.capture_scope)}` : ""}
     </p>
   </header>
   ${bodyHtml}

@@ -1,3 +1,4 @@
+import { pickLocale } from "./i18n";
 import { ownerFetch } from "./ownerSession";
 
 export type McpBillingItem = {
@@ -176,7 +177,7 @@ export async function getMcpExportBilling(
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(
-      extractError(payload, `加载调用计费数据失败 (${response.status})`)
+      extractError(payload, pickLocale(`加载调用计费数据失败 (${response.status})`, `Failed to load billing data (${response.status})`))
     );
   }
   return payload.data as McpBillingResponse;
@@ -189,7 +190,7 @@ export async function getWalletStatus(address: string): Promise<WalletStatusInfo
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(
-      extractError(payload, `查询钱包状态失败 (${response.status})`)
+      extractError(payload, pickLocale(`查询钱包状态失败 (${response.status})`, `Failed to query wallet status (${response.status})`))
     );
   }
   return payload.data as WalletStatusInfo;
@@ -207,7 +208,7 @@ export async function preparePackPayment(
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(
-      extractError(payload, `创建支付订单失败 (${response.status})`)
+      extractError(payload, pickLocale(`创建支付订单失败 (${response.status})`, `Failed to create payment order (${response.status})`))
     );
   }
   return payload.data as PreparedPaymentOrder;
@@ -226,7 +227,7 @@ export async function settlePackPayment(params: {
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(
-      extractError(payload, `支付结算失败 (${response.status})`)
+      extractError(payload, pickLocale(`支付结算失败 (${response.status})`, `Payment settlement failed (${response.status})`))
     );
   }
   return payload.data as SettledPaymentOrder;
@@ -241,7 +242,7 @@ export async function prepareQrPayment(draftId: string): Promise<QrPaymentOrder>
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(
-      extractError(payload, `生成收款码失败 (${response.status})`)
+      extractError(payload, pickLocale(`生成收款码失败 (${response.status})`, `Failed to generate payment QR (${response.status})`))
     );
   }
   return payload.data as QrPaymentOrder;
@@ -260,7 +261,7 @@ export async function checkQrPayment(params: {
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(
-      extractError(payload, `查询扫码到账状态失败 (${response.status})`)
+      extractError(payload, pickLocale(`查询扫码到账状态失败 (${response.status})`, `Failed to check QR payment status (${response.status})`))
     );
   }
   return payload.data as QrPaymentCheckResult;
@@ -375,7 +376,7 @@ export async function getUsageOrders(params?: {
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(
-      extractError(payload, `加载用量与支付订单失败 (${response.status})`)
+      extractError(payload, pickLocale(`加载用量与支付订单失败 (${response.status})`, `Failed to load usage & payment orders (${response.status})`))
     );
   }
   return payload.data as UsageOrdersResponse;
@@ -395,7 +396,7 @@ export async function createX402SimQuote(params: {
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(
-      extractError(payload, `调用预检未通过 (${response.status})`)
+      extractError(payload, pickLocale(`调用预检未通过 (${response.status})`, `Call pre-check failed (${response.status})`))
     );
   }
   return payload.data as X402SimQuote;
@@ -417,7 +418,7 @@ export async function executeX402SimOrder(params: {
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(
-      extractError(payload, `执行模拟支付失败 (${response.status})`)
+      extractError(payload, pickLocale(`执行模拟支付失败 (${response.status})`, `Simulated payment execution failed (${response.status})`))
     );
   }
   return payload.data as {

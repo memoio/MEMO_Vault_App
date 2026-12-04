@@ -83,6 +83,11 @@ const BACKEND_MSG_EN_MAP: [string, string][] = [
   ["此邮箱已注册", "This email is already registered."],
   ["未登录或登录已过期", "Session expired or not signed in."],
   ["登录已过期，请重新登录", "Session expired. Please sign in again."],
+  ["用户取消支付", "Payment cancelled by user"],
+  ["Agent ID 身份验证未通过（支付前拦截，未扣费）", "Agent ID verification failed (blocked before settlement; not charged)"],
+  ["钱包余额或单日 x402 额度不足（未扣费）", "Insufficient wallet balance or daily x402 allowance (not charged)"],
+  ["支付后访问授权已撤销", "Access grant was revoked after payment"],
+  ["复核时授权已失效或网关已暂停", "Grant expired/revoked or gateway paused during post-payment check"],
 ];
 
 export function localizeServerText(text: string, locale: Locale): string {
@@ -179,7 +184,7 @@ export function LanguageSwitch({ className = "" }: { className?: string }) {
         aria-pressed={locale === "en"}
         onClick={() => setLocale("en")}
       >
-        EN
+        English
       </button>
       <button
         type="button"
