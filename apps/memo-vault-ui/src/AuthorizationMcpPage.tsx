@@ -100,8 +100,8 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
     'Check my current Agentic Wallet sign-in status, BNB Smart Chain wallet address, Agent ID, payment token balance, and remaining x402 spending allowance. Read-only check—do not execute any transaction.',
   );
   const agFirstTaskPrompt = tr(
-    '请使用已配置的 MEMO Vault MCP，检索与当前项目相关的历史记忆，构建任务上下文。若需要付费，请先向我展示服务价格、网络、币种及收款方，获得我的同意后再支付。',
-    'Use the configured MEMO Vault MCP to retrieve historical memories relevant to this project and build task context. If payment is required, show me the service fee, network, currency, and recipient first, and wait for my approval before paying.',
+    '请使用已配置的 Memory Agent Vault MCP，检索与当前项目相关的历史记忆，构建任务上下文。若需要付费，请先向我展示服务价格、网络、币种及收款方，获得我的同意后再支付。',
+    'Use the configured Memory Agent Vault MCP to retrieve historical memories relevant to this project and build task context. If payment is required, show me the service fee, network, currency, and recipient first, and wait for my approval before paying.',
   );
 
   async function refresh(offset = grantOffset, bucket = grantBucket) {
@@ -541,8 +541,8 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
   const paymentPolicyPrompt = pricePerCall === null
     ? ""
     : tr(
-        `请使用已配置的 MEMO Vault MCP。付款前展示服务、BSC 网络、币种、金额和收款地址，并等待我确认。单次最高 ${formatPerCallPrice(pricePerCall, priceCurrency)}，超过上限就停止。付款成功后使用原订单继续交付，避免重复扣费。`,
-        `Use the configured MEMO Vault MCP. Before paying, display the operation, BSC network, currency, amount, and recipient address and wait for my confirmation. Cap each call at ${formatPerCallPrice(pricePerCall, priceCurrency)}—stop if exceeded. After settlement, reuse the original order for delivery to avoid duplicate charges.`,
+        `请使用已配置的 Memory Agent Vault MCP。付款前展示服务、BSC 网络、币种、金额和收款地址，并等待我确认。单次最高 ${formatPerCallPrice(pricePerCall, priceCurrency)}，超过上限就停止。付款成功后使用原订单继续交付，避免重复扣费。`,
+        `Use the configured Memory Agent Vault MCP. Before paying, display the operation, BSC network, currency, amount, and recipient address and wait for my confirmation. Cap each call at ${formatPerCallPrice(pricePerCall, priceCurrency)}—stop if exceeded. After settlement, reuse the original order for delivery to avoid duplicate charges.`,
       );
   const mcpUrl = 'https://memo-vault-app-test-gpu.memolabs.net/mcp';
   const template = configSelected && status ? (tab === 'mcp' ? JSON.stringify({ url: mcpUrl, transport: 'streamable-http', headers: { Authorization: 'Bearer <YOUR_TOKEN>' } }, null, 2) : tab === 'mcp-local' ? JSON.stringify({ mcpServers: { 'memo-vault': {
@@ -698,7 +698,7 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
           <div className="ag-guide-head">
             <div>
               <h2 id="ag-guide-title">{tr('Agent 接入指引', 'Agent Onboarding Guide')}</h2>
-              <p className="muted">{tr('在您自己的 AI Agent 中配置钱包与 MEMO Vault，完成记忆服务调用。', 'Configure Agentic Wallet and MEMO Vault in your own AI Agent to invoke memory services.')}</p>
+              <p className="muted">{tr('在您自己的 AI Agent 中配置钱包与 Memory Agent Vault，完成记忆服务调用。', 'Configure Agentic Wallet and Memory Agent Vault in your own AI Agent to invoke memory services.')}</p>
             </div>
             <button type="button" className="secondary-button" onClick={() => setShowOnboardingGuide(false)}>{tr('关闭', 'Close')}</button>
           </div>
@@ -754,7 +754,7 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
               </div>
             </li>
             <li>
-              <h4>{tr('配置 MEMO Vault MCP', 'Configure MEMO Vault MCP')}</h4>
+              <h4>{tr('配置 Memory Agent Vault MCP', 'Configure Memory Agent Vault MCP')}</h4>
               <p>{tr('在「授权与 MCP」中创建 Agent 访问授权，选择对应主体并复制专属 MCP 配置，将其添加到同一个 Agent 环境中。请勿公开 Token。', 'Create an Agent access grant in Auth & MCP, select the subject, copy its dedicated MCP config, and add it to the same Agent environment. Keep your token private.')}</p>
               <div className="actions">
                 <button type="button" className="secondary-button" onClick={() => { setShowOnboardingGuide(false); mcpPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>
@@ -769,7 +769,7 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
             </li>
             <li>
               <h4>{tr('开始使用记忆服务', 'Start Using Memory Services')}</h4>
-              <p>{tr('将以下示例任务发送给 Agent。Agent 根据访问授权调用记忆，并按用户同意及钱包安全规则完成支付。', 'Send the sample task prompt below to your Agent. It will call MEMO Vault within the authorized scope and settle payments according to your approval and wallet limits.')}</p>
+              <p>{tr('将以下示例任务发送给 Agent。Agent 根据访问授权调用记忆，并按用户同意及钱包安全规则完成支付。', 'Send the sample task prompt below to your Agent. It will call Memory Agent Vault within the authorized scope and settle payments according to your approval and wallet limits.')}</p>
               <div className="ag-copy-box">
                 <div className="ag-copy-box-head">
                   <span>{tr('复制内容', 'Snippet')}</span>

@@ -139,8 +139,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
       document.title =
         locale === "zh"
-          ? "MEMO Vault · 本地记忆保险箱"
-          : "MEMO Vault · Local Memory Vault";
+          ? "Memory Agent Vault · 本地记忆保险箱"
+          : "Memory Agent Vault · Local Memory Agent Vault";
     }
   }, [locale]);
 

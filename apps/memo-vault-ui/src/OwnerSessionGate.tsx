@@ -334,9 +334,9 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
         <div className="auth-header">
           <div className="auth-brand-mark">MV</div>
           <div>
-            <h1>MEMO Vault</h1>
+            <h1>Memory Agent Vault</h1>
             <p className="subtle">
-              {tr("本地优先的个人记忆保险箱与 MCP 控制台", "Local-first Personal Memory Vault & MCP Console")}
+              {tr("本地优先的个人记忆保险箱与 MCP 控制台", "Local-first Personal Memory Agent Vault & MCP Console")}
             </p>
           </div>
         </div>

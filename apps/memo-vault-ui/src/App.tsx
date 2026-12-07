@@ -476,28 +476,28 @@ function MemoryPackPage({
       {confirmationOpen && packPreview ? (() => {
         const includedItems = packPreview.items.filter((item) => item.included);
         return <div className="pack-confirm-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmationOpen(false); }}>
-        <section className="pack-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="pack-confirm-title">
-          <div className="pack-section-heading"><div><h2 id="pack-confirm-title">{tr(`确认${deliveryAction === "authorize" ? authText.authorizePack : deliveryAction === "copy" ? "复制" : "下载"}`, `Confirm ${deliveryAction === "authorize" ? authText.authorizePack : deliveryAction === "copy" ? "Copy" : "Download"}`)}</h2><span>{tr(`即将交付 ${packPreview.included_count} 条记忆 · SHA-256 ${packPreview.content_sha256.slice(0, 16)}…`, `Delivering ${packPreview.included_count} memories · SHA-256 ${packPreview.content_sha256.slice(0, 16)}…`)}</span></div><button className="secondary-button" onClick={() => setConfirmationOpen(false)}>{tr("关闭", "Close")}</button></div>
-          <div className="pack-confirm-list">
-            <div className="pack-confirm-list-header">
-              <strong>{tr("本次实际包含的条目", "Items Included in Delivery")}</strong>
-              <span className="pack-confirm-count">{tr(`${includedItems.length} 条`, `${includedItems.length}`)}</span>
+          <section className="pack-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="pack-confirm-title">
+            <div className="pack-section-heading"><div><h2 id="pack-confirm-title">{tr(`确认${deliveryAction === "authorize" ? authText.authorizePack : deliveryAction === "copy" ? "复制" : "下载"}`, `Confirm ${deliveryAction === "authorize" ? authText.authorizePack : deliveryAction === "copy" ? "Copy" : "Download"}`)}</h2><span>{tr(`即将交付 ${packPreview.included_count} 条记忆 · SHA-256 ${packPreview.content_sha256.slice(0, 16)}…`, `Delivering ${packPreview.included_count} memories · SHA-256 ${packPreview.content_sha256.slice(0, 16)}…`)}</span></div><button className="secondary-button" onClick={() => setConfirmationOpen(false)}>{tr("关闭", "Close")}</button></div>
+            <div className="pack-confirm-list">
+              <div className="pack-confirm-list-header">
+                <strong>{tr("本次实际包含的条目", "Items Included in Delivery")}</strong>
+                <span className="pack-confirm-count">{tr(`${includedItems.length} 条`, `${includedItems.length}`)}</span>
+              </div>
+              <div className="pack-confirm-items-scroll">
+                {includedItems.map((item) => (
+                  <div className="pack-confirm-item-row" key={item.memory_id}>
+                    <span className="pack-confirm-kind">{memoryKindLabel(item.kind, locale)}</span>
+                    <span className="pack-confirm-rev">v{item.revision}</span>
+                    <code className="pack-confirm-id" title={item.memory_id}>{item.memory_id}</code>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div className="pack-confirm-items-scroll">
-              {includedItems.map((item) => (
-                <div className="pack-confirm-item-row" key={item.memory_id}>
-                  <span className="pack-confirm-kind">{memoryKindLabel(item.kind, locale)}</span>
-                  <span className="pack-confirm-rev">v{item.revision}</span>
-                  <code className="pack-confirm-id" title={item.memory_id}>{item.memory_id}</code>
-                </div>
-              ))}
-            </div>
-          </div>
-          {format === "vault-memory/1" && (evidenceMode === "snippet" || evidenceMode === "full") ? <label className="pack-confirm-check"><input type="checkbox" checked={confirmEvidence} onChange={(event) => setConfirmEvidence(event.target.checked)} /><span>{tr("我确认本次 Pack 会包含与记忆匹配的来源摘录。", "I confirm this Pack includes matched source excerpts.")}</span></label> : null}
-          <label className="pack-confirm-check"><input type="checkbox" checked={confirmTransfer} onChange={(event) => setConfirmTransfer(event.target.checked)} /><span>{tr("我了解交付后的内容无法从接收方处撤回。", "I understand delivered content cannot be recalled from the recipient.")}</span></label>
-          <div className="actions right"><button className="secondary-button" disabled={exportBusy} onClick={() => setConfirmationOpen(false)}>{tr("取消", "Cancel")}</button><button className="primary-button" disabled={exportBusy || !confirmTransfer || format === "vault-memory/1" && (evidenceMode === "snippet" || evidenceMode === "full") && !confirmEvidence} onClick={() => void performDelivery(deliveryAction)}>{exportBusy ? tr("正在校验并生成…", "Verifying & exporting…") : deliveryAction === "authorize" ? authText.authorizePack : deliveryAction === "copy" ? tr("确认并复制", "Confirm & Copy") : tr("确认并下载", "Confirm & Download")}</button></div>
-        </section>
-      </div>;
+            {format === "vault-memory/1" && (evidenceMode === "snippet" || evidenceMode === "full") ? <label className="pack-confirm-check"><input type="checkbox" checked={confirmEvidence} onChange={(event) => setConfirmEvidence(event.target.checked)} /><span>{tr("我确认本次 Pack 会包含与记忆匹配的来源摘录。", "I confirm this Pack includes matched source excerpts.")}</span></label> : null}
+            <label className="pack-confirm-check"><input type="checkbox" checked={confirmTransfer} onChange={(event) => setConfirmTransfer(event.target.checked)} /><span>{tr("我了解交付后的内容无法从接收方处撤回。", "I understand delivered content cannot be recalled from the recipient.")}</span></label>
+            <div className="actions right"><button className="secondary-button" disabled={exportBusy} onClick={() => setConfirmationOpen(false)}>{tr("取消", "Cancel")}</button><button className="primary-button" disabled={exportBusy || !confirmTransfer || format === "vault-memory/1" && (evidenceMode === "snippet" || evidenceMode === "full") && !confirmEvidence} onClick={() => void performDelivery(deliveryAction)}>{exportBusy ? tr("正在校验并生成…", "Verifying & exporting…") : deliveryAction === "authorize" ? authText.authorizePack : deliveryAction === "copy" ? tr("确认并复制", "Confirm & Copy") : tr("确认并下载", "Confirm & Download")}</button></div>
+          </section>
+        </div>;
       })() : null}
     </section>
   );
@@ -1182,8 +1182,8 @@ export default function App() {
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
-          MEMO Vault
-          <span>{tr("本地记忆保险箱", "Local Memory Vault")}</span>
+          Memory Agent Vault
+          <span>{tr("本地记忆保险箱", "Local Memory Agent Vault")}</span>
         </div>
         <nav aria-label={tr("主要功能", "Main navigation")}>
           {pages.map((item) => (
@@ -1217,7 +1217,6 @@ export default function App() {
             </button>
           </div>
         )}
-        <div className="local-note">{tr("仅本机运行 · 文件不会发送到云端", "Runs locally · Raw files stay on your machine")}</div>
       </aside>
 
       <main className="main">
@@ -1449,7 +1448,7 @@ export default function App() {
               ))}
             </div>
 
-            {healthError ? <div className="notice error">{healthError}{tr("。请先启动本地 MEMO Vault API。", ". Please start the local MEMO Vault API first.")}</div> : null}
+            {healthError ? <div className="notice error">{healthError}{tr("。请先启动本地 Memory Agent Vault API。", ". Please start the local Memory Agent Vault API first.")}</div> : null}
             {error ? <div className="notice error" role="alert">{error}</div> : null}
 
             {step === 0 ? (
