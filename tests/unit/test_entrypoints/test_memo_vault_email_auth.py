@@ -264,3 +264,48 @@ async def test_agent_id_lookup_uses_configured_proxy_and_rpc_fallback(monkeypatc
     monkeypatch.setattr(httpx, "AsyncClient", factory)
     assert await BinanceWeb3PaymentClient().lookup_agent_id("amber123.ai")
     assert used_proxies == ["http://proxy.test:8080"]
+
+
+@pytest.mark.asyncio
+async def test_agent_id_check_quick_register_and_login(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEMO_VAULT_PUBLIC_DEMO", "0")
+    app = _build_auth_app(tmp_path)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://vault.test",
+        headers={"Origin": "http://vault.test"},
+    ) as client:
+        # 1. Not in DB yet (default .ai suffix)
+        check_missing = await client.post("/api/v1/auth/agent-id/check", json={"name": "amber123"})
+        assert check_missing.status_code == 200
+        assert check_missing.json() == {"name": "amber123.ai", "registered": False}
+
+        # 2. Quick register with a single password -> immediately logs in
+        reg = await client.post(
+            "/api/v1/auth/agent-id/quick-register",
+            json={"name": "amber123", "password": "Password123"},
+        )
+        assert reg.status_code == 201
+        assert reg.json()["user"]["email"] == "amber123.ai"
+        assert "set-cookie" in reg.headers
+        assert (await client.get("/api/v1/protected")).status_code == 200
+
+        # 3. Duplicate quick-register returns 409
+        dup = await client.post(
+            "/api/v1/auth/agent-id/quick-register",
+            json={"name": "amber123.ai", "password": "Password123"},
+        )
+        assert dup.status_code == 409
+
+        # 4. Now check reports registered=True
+        check_found = await client.post("/api/v1/auth/agent-id/check", json={"name": "amber123.ai"})
+        assert check_found.status_code == 200
+        assert check_found.json() == {"name": "amber123.ai", "registered": True}
+
+        # 5. Direct login with Agent ID + password succeeds
+        login = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "amber123.ai", "password": "Password123"},
+        )
+        assert login.status_code == 200
+        assert login.json()["user"]["email"] == "amber123.ai"

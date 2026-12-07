@@ -22,7 +22,7 @@ type AuthContextValue = {
 
 const AuthSessionContext = createContext<AuthContextValue>({
   user: null,
-  logout: async () => {},
+  logout: async () => { },
 });
 
 export function useAuthSession() {
@@ -44,6 +44,15 @@ function extractErrorMessage(payload: unknown, fallback: string, locale: Locale)
   return fallback;
 }
 
+const AGENT_CLAIM_PROMPT =
+  "Use my signed-in Binance Agentic Wallet to claim MEMO Agent Vault. Follow https://access.memolabs.net/step5-agent.md to call the MEMO API. Return my existing ID if already claimed. For a first claim, wait for my confirmation before each required USDT approval and registration payment. Verify the receipt and return my MEMO Agent ID, wallet address, and transaction hash.";
+
+function normalizeAgentIdSuffix(raw: string): string {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return "";
+  return trimmed.endsWith(".ai") ? trimmed : `${trimmed}.ai`;
+}
+
 export default function OwnerSessionGate({ children }: { children: ReactNode }) {
   const { locale, tr } = useI18n();
   const [ready, setReady] = useState(false);
@@ -54,13 +63,11 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
   const [agentId, setAgentId] = useState("");
   const [agentIdStatus, setAgentIdStatus] = useState("");
   const [agentIdBusy, setAgentIdBusy] = useState(false);
-  const [verifiedAgentId, setVerifiedAgentId] = useState("");
+  const [agentIdCheckState, setAgentIdCheckState] = useState<"idle" | "registered" | "unregistered">("idle");
+  const [checkedAgentId, setCheckedAgentId] = useState("");
+  const [claimAgentId, setClaimAgentId] = useState("");
   const [agentIdPassword, setAgentIdPassword] = useState("");
-  const [agentIdConfirmation, setAgentIdConfirmation] = useState("");
-  const [registrationId, setRegistrationId] = useState("");
-  const [payerAddress, setPayerAddress] = useState("");
-  const [registrationQuote, setRegistrationQuote] = useState<Record<string, unknown> | null>(null);
-  const [registrationTx, setRegistrationTx] = useState("");
+  const [promptCopied, setPromptCopied] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
@@ -171,135 +178,149 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
     setReady(false);
   }
 
-  async function handleAgentIdLookup(event: FormEvent<HTMLFormElement>) {
+  async function handleAgentIdCheck(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const normalized = normalizeAgentIdSuffix(agentId);
+    if (!normalized) return;
+    setAgentId(normalized);
     setAgentIdBusy(true);
     setAgentIdStatus("");
+    setPromptCopied(false);
     try {
-      const response = await fetch("/api/v1/auth/agent-id/lookup", {
+      const response = await fetch("/api/v1/auth/agent-id/check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: agentId.trim() }),
+        body: JSON.stringify({ name: normalized }),
       });
-      const result = await response.json();
+      const result = await response.json().catch(() => null);
       if (!response.ok) {
         throw new Error(
-          extractErrorMessage(result, tr("Agent ID 查询失败。", "Agent ID lookup failed."), locale),
+          extractErrorMessage(result, tr("Agent ID 查验失败。", "Agent ID check failed."), locale),
         );
       }
-      setVerifiedAgentId(result.exists ? result.name : "");
-      setAgentIdStatus(
-        result.exists
-          ? tr(
-              `已查到 ${result.name}，请设置 Vault 密码。`,
-              `Found ${result.name}. Please set a Vault password.`,
-            )
-          : tr(
-              `未查到 ${result.name} 的有效 Agent ID 记录。`,
-              `No valid Agent ID record found for ${result.name}.`,
-            ),
-      );
+      const resolvedName = typeof result?.name === "string" ? result.name : normalized;
+      setAgentId(resolvedName);
+      setCheckedAgentId(resolvedName);
+      setClaimAgentId(resolvedName);
+      setAgentIdPassword("");
+      if (result?.registered) {
+        setAgentIdCheckState("registered");
+        setAgentIdStatus(
+          tr(
+            `已查到 ${resolvedName}，请直接输入密码登录。`,
+            `Found ${resolvedName}. Enter your password to sign in.`,
+          ),
+        );
+      } else {
+        setAgentIdCheckState("unregistered");
+        setAgentIdStatus(
+          tr(
+            `数据库中未查到 ${resolvedName}，请先在 Agent 模型中发送上方提示语完成注册，再填写 Agent ID 和密码登录。`,
+            `${resolvedName} is not in the database yet. Send the prompt above to your Agent to claim it, then enter your Agent ID and password to sign in.`,
+          ),
+        );
+      }
     } catch (reason) {
       setAgentIdStatus(
         reason instanceof Error
           ? localizeServerText(reason.message, locale)
-          : tr("Agent ID 查询失败。", "Agent ID lookup failed."),
+          : tr("Agent ID 查验失败。", "Agent ID check failed."),
       );
     } finally {
       setAgentIdBusy(false);
     }
   }
 
-  async function handleAgentIdRegister(event: FormEvent<HTMLFormElement>) {
+  async function handleAgentIdLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (agentIdPassword !== agentIdConfirmation) {
-      setAgentIdStatus(tr("两次输入的密码不一致。", "Passwords do not match."));
+    if (agentIdPassword.length < 8) {
+      setAgentIdStatus(tr("密码长度至少需要 8 位。", "Password must be at least 8 characters."));
       return;
     }
     setAgentIdBusy(true);
     setAgentIdStatus("");
     try {
-      const response = await fetch("/api/v1/auth/agent-id/register", {
+      const response = await fetch("/api/v1/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: verifiedAgentId, password: agentIdPassword }),
+        credentials: "same-origin",
+        body: JSON.stringify({ email: checkedAgentId, password: agentIdPassword }),
       });
-      const result = await response.json();
+      const payload = await response.json().catch(() => null);
       if (!response.ok) {
         throw new Error(
-          extractErrorMessage(result, tr("注册申请失败。", "Registration request failed."), locale),
+          extractErrorMessage(
+            payload,
+            tr("Agent ID 或密码错误。", "Incorrect Agent ID or password."),
+            locale,
+          ),
         );
       }
-      setRegistrationId(result.registration_id);
-      setRegistrationQuote(null);
-      setRegistrationTx("");
-      setAgentIdConfirmation("");
-      setAgentIdStatus(
-        tr(
-          "注册申请已保存。填写 Agent ID 所属钱包地址获取付款账单。",
-          "Registration saved. Enter the wallet address holding your Agent ID to get a payment invoice.",
-        ),
-      );
+      setOwnerCsrf(payload?.csrf_token ?? "", payload?.user?.id ?? "");
+      setUser(payload?.user ?? null);
+      setAgentIdPassword("");
+      setReady(true);
     } catch (reason) {
       setAgentIdStatus(
         reason instanceof Error
           ? localizeServerText(reason.message, locale)
-          : tr("注册申请失败。", "Registration request failed."),
+          : tr("登录失败，请重试。", "Sign-in failed. Please try again."),
       );
     } finally {
       setAgentIdBusy(false);
     }
   }
 
-  async function handleRegistrationPayment(complete: boolean) {
+  async function handleAgentIdQuickRegister(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const normalized = normalizeAgentIdSuffix(claimAgentId);
+    if (!normalized) return;
+    if (agentIdPassword.length < 8) {
+      setAgentIdStatus(tr("密码长度至少需要 8 位。", "Password must be at least 8 characters."));
+      return;
+    }
+    setClaimAgentId(normalized);
     setAgentIdBusy(true);
     setAgentIdStatus("");
     try {
-      const response = await fetch(
-        complete ? "/api/v1/auth/agent-id/complete" : "/api/v1/auth/agent-id/payment",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            registration_id: registrationId,
-            password: agentIdPassword,
-            payer_address: payerAddress,
-            ...(complete ? { tx_hash: registrationTx } : {}),
-          }),
-        },
-      );
-      const result = await response.json();
+      const response = await fetch("/api/v1/auth/agent-id/quick-register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ name: normalized, password: agentIdPassword }),
+      });
+      const payload = await response.json().catch(() => null);
       if (!response.ok) {
         throw new Error(
           extractErrorMessage(
-            result,
-            tr("付款确认失败，请检查账单和交易。", "Payment verification failed. Check the invoice and transaction."),
+            payload,
+            tr("Agent ID 注册失败，请重试。", "Agent ID registration failed. Please try again."),
             locale,
           ),
         );
       }
-      if (complete) {
-        setOwnerCsrf(result.csrf_token ?? "", result.user?.id ?? "");
-        setUser(result.user ?? null);
-        setAgentIdPassword("");
-        setReady(true);
-      } else {
-        setRegistrationQuote(result.payment);
-        setAgentIdStatus(
-          tr(
-            "请将账单交给已连接钱包的 Agent，在钱包中确认付款，然后提交交易哈希。",
-            "Pass this invoice to your wallet-connected Agent, confirm payment in your wallet, and submit the transaction hash.",
-          ),
-        );
-      }
+      setOwnerCsrf(payload?.csrf_token ?? "", payload?.user?.id ?? "");
+      setUser(payload?.user ?? null);
+      setAgentIdPassword("");
+      setReady(true);
     } catch (reason) {
       setAgentIdStatus(
         reason instanceof Error
           ? localizeServerText(reason.message, locale)
-          : tr("付款确认失败。", "Payment verification failed."),
+          : tr("Agent ID 注册失败，请重试。", "Agent ID registration failed. Please try again."),
       );
     } finally {
       setAgentIdBusy(false);
+    }
+  }
+
+  async function copyClaimPrompt() {
+    try {
+      await navigator.clipboard.writeText(AGENT_CLAIM_PROMPT);
+      setPromptCopied(true);
+      window.setTimeout(() => setPromptCopied(false), 2000);
+    } catch {
+      setAgentIdStatus(tr("复制失败，请手动选中复制。", "Copy failed. Please select and copy manually."));
     }
   }
 
@@ -385,72 +406,88 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
         {mode === "agent-id" ? (
           <section className="auth-agent-id" aria-labelledby="auth-agent-id-title">
             <div>
-              <h2 id="auth-agent-id-title">{tr("使用 Agent ID 注册", "Sign Up with Agent ID")}</h2>
+              <h2 id="auth-agent-id-title">{tr("使用 Agent ID 登录 / 注册", "Sign In / Sign Up with Agent ID")}</h2>
               <p>
                 {tr(
-                  "验证 Agent ID 后设置 Vault 密码。首次注册费为 0.0001 USDT。",
-                  "Verify your Agent ID and set a Vault password. One-time registration fee: 0.0001 USDT.",
+                  "输入您的 Agent ID（默认后缀 .ai）进行查验：已有账号直接输入密码登录，未注册可按提示在 Agent 模型完成申领后设置密码登录。",
+                  "Enter your Agent ID (default suffix .ai) to check your account. Sign in with your password if registered, or follow the Agent prompt to claim and set a password.",
                 )}
               </p>
             </div>
-            {registrationId ? (
+            {agentIdCheckState === "unregistered" ? (
               <div className="auth-agent-id-receipt">
-                <strong>{verifiedAgentId}</strong>
-                <span>
-                  {tr("申请编号", "Registration ID")} <code>{registrationId}</code>
-                </span>
-                <label>
-                  {tr("付款钱包地址", "Payer Wallet Address")}
-                  <input
-                    value={payerAddress}
-                    onChange={(event) => setPayerAddress(event.target.value)}
-                    placeholder="0x…"
-                    disabled={agentIdBusy || !!registrationQuote}
-                  />
-                </label>
-                <button
-                  type="button"
-                  disabled={agentIdBusy || !payerAddress}
-                  onClick={() => void handleRegistrationPayment(false)}
-                >
-                  {tr("获取付款账单", "Get Payment Invoice")}
-                </button>
-                {registrationQuote && (
-                  <>
-                    <p>
-                      {tr(
-                        "请核对链、金额和合约地址，再由钱包确认付款。",
-                        "Verify the chain, amount, and contract address before confirming payment in your wallet.",
-                      )}
-                    </p>
-                    <textarea
-                      aria-label={tr("注册付款账单", "Registration payment invoice")}
-                      readOnly
-                      rows={8}
-                      value={JSON.stringify(registrationQuote, null, 2)}
+                <div className="auth-agent-id-prompt-head">
+                  <strong>{tr("尚未注册，请在 Agent 模型中发送以下提示语完成申领：", "Not registered yet. Send this prompt to your AI Agent:")}</strong>
+                  <button
+                    type="button"
+                    className="secondary-button grant-copy-mini"
+                    onClick={() => void copyClaimPrompt()}
+                  >
+                    {promptCopied ? tr("已复制", "Copied") : tr("复制提示语", "Copy Prompt")}
+                  </button>
+                </div>
+                <textarea
+                  aria-label={tr("Agent 注册提示语", "Agent registration prompt")}
+                  readOnly
+                  rows={5}
+                  value={AGENT_CLAIM_PROMPT}
+                />
+                <form className="auth-form" onSubmit={handleAgentIdQuickRegister}>
+                  <label>
+                    <span>{tr("Agent 模型返回的 Agent ID（默认后缀 .ai）", "Agent ID returned by your Agent (default .ai)")}</span>
+                    <input
+                      type="text"
+                      value={claimAgentId}
+                      disabled={agentIdBusy}
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder="amber123.ai"
+                      onChange={(event) => setClaimAgentId(event.target.value)}
+                      required
                     />
-                    <label>
-                      {tr("付款交易哈希", "Payment Transaction Hash")}
-                      <input
-                        value={registrationTx}
-                        onChange={(event) => setRegistrationTx(event.target.value)}
-                        placeholder="0x…"
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      disabled={agentIdBusy || !registrationTx}
-                      onClick={() => void handleRegistrationPayment(true)}
-                    >
-                      {tr("验单并完成注册", "Verify & Complete Registration")}
-                    </button>
-                  </>
-                )}
+                  </label>
+                  <label>
+                    <span>{tr("设置登录密码", "Set Password")}</span>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={8}
+                      maxLength={128}
+                      value={agentIdPassword}
+                      disabled={agentIdBusy}
+                      placeholder={tr("设置至少 8 位密码，注册后直接登录", "At least 8 characters to register & sign in")}
+                      onChange={(event) => setAgentIdPassword(event.target.value)}
+                      required
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className="primary-button auth-submit"
+                    disabled={agentIdBusy || !claimAgentId.trim() || !agentIdPassword}
+                  >
+                    {agentIdBusy
+                      ? tr("正在注册并登录…", "Registering & signing in…")
+                      : tr("注册并直接登录", "Register & Sign In")}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={agentIdBusy}
+                    onClick={() => {
+                      setAgentIdCheckState("idle");
+                      setCheckedAgentId("");
+                      setAgentIdPassword("");
+                      setAgentIdStatus("");
+                    }}
+                  >
+                    {tr("返回重新查验 Agent ID", "Back to Check Another Agent ID")}
+                  </button>
+                </form>
               </div>
             ) : (
               <form
                 className="auth-form"
-                onSubmit={verifiedAgentId ? handleAgentIdRegister : handleAgentIdLookup}
+                onSubmit={agentIdCheckState === "registered" ? handleAgentIdLogin : handleAgentIdCheck}
               >
                 <label>
                   <span>Agent ID</span>
@@ -461,62 +498,48 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
                     autoCapitalize="none"
                     spellCheck={false}
                     placeholder="amber123.ai"
-                    pattern="[A-Za-z0-9]{3,15}([.][Aa][Ii])?"
+                    pattern="[A-Za-z0-9_-]{3,32}([.][Aa][Ii])?"
                     title={tr(
-                      "请输入 3–15 位英文字母或数字，可带 .ai 后缀",
-                      "Enter 3–15 alphanumeric characters, optionally with .ai",
+                      "请输入有效的 Agent ID，默认后缀为 .ai",
+                      "Enter a valid Agent ID (default suffix .ai)",
                     )}
                     onChange={(event) => {
                       setAgentId(event.target.value);
                       setAgentIdStatus("");
-                      setVerifiedAgentId("");
+                      setAgentIdCheckState("idle");
+                      setCheckedAgentId("");
                       setAgentIdPassword("");
-                      setAgentIdConfirmation("");
                     }}
                     required
                   />
                 </label>
-                {verifiedAgentId && (
-                  <>
-                    <label>
-                      <span>{tr("设置密码", "Set Password")}</span>
-                      <input
-                        type="password"
-                        autoComplete="new-password"
-                        minLength={8}
-                        maxLength={128}
-                        value={agentIdPassword}
-                        disabled={agentIdBusy}
-                        onChange={(event) => setAgentIdPassword(event.target.value)}
-                        required
-                      />
-                    </label>
-                    <label>
-                      <span>{tr("确认密码", "Confirm Password")}</span>
-                      <input
-                        type="password"
-                        autoComplete="new-password"
-                        minLength={8}
-                        maxLength={128}
-                        value={agentIdConfirmation}
-                        disabled={agentIdBusy}
-                        onChange={(event) => setAgentIdConfirmation(event.target.value)}
-                        required
-                      />
-                    </label>
-                  </>
+                {agentIdCheckState === "registered" && (
+                  <label>
+                    <span>{tr("密码", "Password")}</span>
+                    <input
+                      type="password"
+                      autoComplete="current-password"
+                      minLength={8}
+                      maxLength={128}
+                      value={agentIdPassword}
+                      disabled={agentIdBusy}
+                      placeholder={tr("请输入密码", "Enter your password")}
+                      onChange={(event) => setAgentIdPassword(event.target.value)}
+                      required
+                    />
+                  </label>
                 )}
                 <button
                   type="submit"
                   className="primary-button auth-submit"
-                  disabled={agentIdBusy || !agentId}
+                  disabled={agentIdBusy || !agentId.trim() || (agentIdCheckState === "registered" && !agentIdPassword)}
                 >
-                  {verifiedAgentId
+                  {agentIdCheckState === "registered"
                     ? agentIdBusy
-                      ? tr("正在保存…", "Saving…")
-                      : tr("提交注册申请", "Submit Registration")
+                      ? tr("正在登录…", "Signing in…")
+                      : tr("登录", "Sign In")
                     : agentIdBusy
-                      ? tr("正在查询…", "Looking up…")
+                      ? tr("正在查验…", "Checking…")
                       : tr("查验 Agent ID", "Verify Agent ID")}
                 </button>
               </form>
@@ -524,8 +547,8 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
             <p className="auth-agent-id-status" role="status">
               {agentIdStatus ||
                 tr(
-                  "请输入 Agent ID，例如 amber123 或 amber123.ai。",
-                  "Enter your Agent ID, e.g. amber123 or amber123.ai.",
+                  "请输入 Agent ID，例如 amber123.ai。",
+                  "Enter your Agent ID, e.g. amber123.ai.",
                 )}
             </p>
           </section>
@@ -600,13 +623,13 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
             <p className="auth-footnote">
               {mode === "login"
                 ? tr(
-                    "还没有账号？切换到「邮箱注册」即可快速创建。",
-                    "Don't have an account? Switch to Email Sign Up to create one instantly.",
-                  )
+                  "还没有账号？切换到「邮箱注册」即可快速创建。",
+                  "Don't have an account? Switch to Email Sign Up to create one instantly.",
+                )
                 : tr(
-                    "注册即自动登录，无需邮箱验证码。",
-                    "Signing up logs you in automatically—no email verification code required.",
-                  )}
+                  "注册即自动登录，无需邮箱验证码。",
+                  "Signing up logs you in automatically—no email verification code required.",
+                )}
             </p>
           </>
         )}

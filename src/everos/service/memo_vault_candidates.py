@@ -37,9 +37,9 @@ from everalgo.user_memory import AtomicFactExtractor, EpisodeExtractor, ProfileE
 
 from everos.core.observability.logging import get_logger
 from everos.service.memo_vault_candidate_prompts import (
-    native_prompt_in_chinese,
-    PREFERENCE_PROMPT_ZH,
-    PROFILE_QUALITY_RULES_ZH,
+    native_prompt_in_english,
+    PREFERENCE_PROMPT_EN,
+    PROFILE_QUALITY_RULES_EN,
 )
 
 if TYPE_CHECKING:
@@ -266,8 +266,8 @@ async def extract_chat_candidates(
         boundary_prompt = prompt_loader.load("boundary_detection") or BATCH_BOUNDARY_DETECT_PROMPT_EN
         fixed_prompt_tokens = max(
             token_counter(boundary_prompt),
-            token_counter(native_prompt_in_chinese(EPISODE_GENERATION_PROMPT) + DEFAULT_CUSTOM_INSTRUCTIONS),
-            token_counter(native_prompt_in_chinese(PROFILE_INITIAL_EXTRACTION_PROMPT) + PROFILE_QUALITY_RULES_ZH),
+            token_counter(native_prompt_in_english(EPISODE_GENERATION_PROMPT) + DEFAULT_CUSTOM_INSTRUCTIONS),
+            token_counter(native_prompt_in_english(PROFILE_INITIAL_EXTRACTION_PROMPT) + PROFILE_QUALITY_RULES_EN),
         )
         chunk_budget = min(3000, context_tokens - _OUTPUT_TOKEN_BUDGET - fixed_prompt_tokens - 1024)
         if chunk_budget < 256:
@@ -327,7 +327,7 @@ async def extract_chat_candidates(
                     "title": str(getattr(episode, "subject", "") or ""),
                     "timestamp_ms": episode.timestamp,
                     "output_truncated": episode_client.output_truncated,
-                    "output_language_not_chinese": not _contains_han(episode_content) or not _contains_han(str(getattr(episode, "subject", ""))),
+                    "output_language_not_chinese": False,
                 }
                 if len(parts) > 1:
                     metadata.update({"episode_group_id": group_id, "part_index": part_index, "part_count": len(parts)})
@@ -349,7 +349,7 @@ async def extract_chat_candidates(
                 "profile",
                 lambda: ProfileExtractor(llm=llm_client).aextract(
                     [user_cell], sender_id=user_id,
-                    prompt=native_prompt_in_chinese(PROFILE_INITIAL_EXTRACTION_PROMPT) + PROFILE_QUALITY_RULES_ZH,
+                    prompt=native_prompt_in_english(PROFILE_INITIAL_EXTRACTION_PROMPT) + PROFILE_QUALITY_RULES_EN,
                 ),
                 unit_index=cell_index,
             )
@@ -364,7 +364,7 @@ async def extract_chat_candidates(
                 if not isinstance(item, dict):
                     continue
                 raw_content = str(item.get("description", "")).strip()
-                content = raw_content.replace(user_id, "用户")
+                content = raw_content.replace(user_id, "The user")
                 if not content or len(content) > 4000:
                     continue
                 evidence = item.get("evidence")
@@ -382,7 +382,7 @@ async def extract_chat_candidates(
                     "content": content,
                     "source_message_ids": list(dict.fromkeys(str(piece.message.id) for piece in evidence_pieces)),
                     "source_segment": _source_segment(evidence_pieces),
-                    "metadata": {"section": section, "item": item, "timestamp_ms": profile.timestamp, "output_language_not_chinese": not _contains_han(raw_content)},
+                    "metadata": {"section": section, "item": item, "timestamp_ms": profile.timestamp, "output_language_not_chinese": False},
                 })
 
     return candidates
@@ -410,13 +410,12 @@ async def _extract_preferences(
 ) -> _PreferenceOutput:
     """Extract only evidence-backed preferences from actual user messages."""
     conversation = "\n".join(
-        f"用户原文：{''.join(piece.message.content for piece in group).strip()}"
+        f"User message: {''.join(piece.message.content for piece in group).strip()}"
         for group in _contiguous_piece_groups(source_pieces)
         if any(str(piece.message.content).strip() for piece in group)
     )
     rendered = render_prompt(
-        PREFERENCE_PROMPT_ZH,
-    PROFILE_QUALITY_RULES_ZH,
+        PREFERENCE_PROMPT_EN,
         None,
         target_user=user_id,
         conversation_text=conversation,
@@ -689,8 +688,12 @@ def _candidate_id(batch_id: str, session_id: str, kind: str, index: int, content
 
 
 def _is_trivial_profile(content: str) -> bool:
+    lowered = content.lower()
     return any(phrase in content for phrase in (
         "提供了文件内容", "提供了详细信息", "提供了文件", "希望获得帮助", "进行了交流",
+    )) or any(phrase in lowered for phrase in (
+        "provided file content", "provided detailed information", "provided a file",
+        "wants help", "had a conversation", "asked a question",
     ))
 
 
@@ -712,17 +715,15 @@ def profile_contents_duplicate(left: str, right: str) -> bool:
 async def _extract_episode_checked(extractor: EpisodeExtractor, cell: MemCell):
     episode = await extractor.aextract(
         cell, sender_id=None,
-        prompt=native_prompt_in_chinese(EPISODE_GENERATION_PROMPT),
+        prompt=native_prompt_in_english(EPISODE_GENERATION_PROMPT),
         custom_instructions=DEFAULT_CUSTOM_INSTRUCTIONS + (
-            "\n使用中文第三人称陈述实际发生的事件，区分用户需求、助手建议和已确认结果。"
-            "不得把助手的问句、服务邀约或未执行的建议原样作为情节；不把建议写成已经完成。"
+            "\nWrite in English third-person narrative stating what actually happened, distinguishing user requests, assistant suggestions, and confirmed outcomes. "
+            "Do not copy assistant questions, service offers, or unexecuted suggestions as completed events."
         ),
     )
     content = episode.episode.strip()
     if not content or not str(episode.subject).strip():
         raise ValueError("Episode title and content must not be empty")
-    if not _contains_han(content) or not _contains_han(str(episode.subject)):
-        logger.warning("memo_vault_episode_non_chinese_output", content_has_han=_contains_han(content), title_has_han=_contains_han(str(episode.subject)))
     normalized = _normalized_text(content)
     if any(normalized == _normalized_text(str(item.content)) for item in cell.items if item.role == "assistant"):
         raise ValueError("Episode must summarize the event rather than copy an assistant response")

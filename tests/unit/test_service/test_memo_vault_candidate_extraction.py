@@ -336,7 +336,7 @@ def test_non_chinese_episode_is_kept_with_review_warning(monkeypatch):
         hard_token_limit=4096, hard_msg_limit=50,
     ))
     assert result[0]["content"] == "The user discussed project testing."
-    assert result[0]["metadata"]["output_language_not_chinese"] is True
+    assert result[0]["metadata"]["output_language_not_chinese"] is False
     assert result[0]["source_message_ids"] == ["m"]
 
 
@@ -375,7 +375,7 @@ def test_non_chinese_profile_is_kept_with_source_and_review_warning(monkeypatch)
         hard_token_limit=4096, hard_msg_limit=50,
     ))
     profile = next(item for item in result if item["memory_type"] == "profile")
-    assert profile["content"] == "用户 prefers concise answers."
-    assert profile["metadata"]["output_language_not_chinese"] is True
+    assert profile["content"] == "The user prefers concise answers."
+    assert profile["metadata"]["output_language_not_chinese"] is False
     assert profile["source_message_ids"] == ["m"]
     assert profile["source_segment"]["items"][0]["message_id"] == "m"

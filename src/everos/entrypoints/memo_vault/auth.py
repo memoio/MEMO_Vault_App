@@ -40,6 +40,8 @@ PUBLIC_AUTH_PATHS = frozenset(
         "/api/v1/auth/session",
         "/api/v1/auth/register",
         "/api/v1/auth/agent-id/lookup",
+        "/api/v1/auth/agent-id/check",
+        "/api/v1/auth/agent-id/quick-register",
         "/api/v1/auth/agent-id/register",
         "/api/v1/auth/agent-id/payment",
         "/api/v1/auth/agent-id/complete",
@@ -57,7 +59,7 @@ class EmailAuthRequest(BaseModel):
 
 class AgentIdLookupRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=3, max_length=32)
+    name: str = Field(min_length=3, max_length=64)
 
 
 class AgentIdRegistrationRequest(AgentIdLookupRequest):
@@ -399,6 +401,46 @@ def install_owner_security(app: FastAPI) -> None:
         _, name, exists = await precheck_agent_id(body, request)
         return {"name": name, "exists": exists}
 
+    def _normalize_vault_agent_id(raw_name: str) -> str:
+        label = raw_name.strip().lower().removesuffix(".ai")
+        if not re.fullmatch(r"[a-z0-9_-]{3,32}", label):
+            raise HTTPException(
+                422, detail="请输入有效的 Agent ID（3–32 位字母、数字、下划线或连字符，默认后缀 .ai）。"
+            )
+        return f"{label}.ai"
+
+    @app.post("/api/v1/auth/agent-id/check")
+    async def agent_id_check(body: AgentIdLookupRequest, request: Request):
+        security = getattr(request.app.state, "owner_security", None)
+        if security is None or not security.origin_allowed(request):
+            raise HTTPException(403, detail="Access denied")
+        if not security._check_rate_limit(request):
+            raise HTTPException(429, detail="请求过于频繁，请稍后再试。")
+        name = _normalize_vault_agent_id(body.name)
+        user = security.store.get_email_user_by_email(name)
+        return {"name": name, "registered": user is not None}
+
+    @app.post("/api/v1/auth/agent-id/quick-register", status_code=201)
+    async def agent_id_quick_register(body: AgentIdRegistrationRequest, request: Request):
+        security = getattr(request.app.state, "owner_security", None)
+        if security is None or not security.origin_allowed(request):
+            raise HTTPException(403, detail="Access denied")
+        if not security._check_rate_limit(request):
+            raise HTTPException(429, detail="请求过于频繁，请稍后再试。")
+        name = _normalize_vault_agent_id(body.name)
+        try:
+            user = security.store.create_email_user(
+                email=name,
+                password_hash=hash_password(body.password),
+                display_name=name,
+                created_at=get_utc_now().isoformat(),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                409, detail="该 Agent ID 已注册，请直接输入密码登录。"
+            ) from exc
+        return security.issue_session_response(request, user, status_code=201)
+
     @app.post("/api/v1/auth/agent-id/register", status_code=201)
     async def agent_id_register(body: AgentIdRegistrationRequest, request: Request):
         security, name, exists = await precheck_agent_id(body, request)
@@ -569,7 +611,7 @@ def install_owner_security(app: FastAPI) -> None:
                 status_code=429,
             )
         email = normalize_email(body.email)
-        if re.fullmatch(r"[a-z0-9]{3,15}(?:[.]ai)?", body.email.strip().lower()):
+        if re.fullmatch(r"[a-z0-9_-]{3,32}(?:[.]ai)?", body.email.strip().lower()):
             email = body.email.strip().lower().removesuffix(".ai") + ".ai"
         if email is None:
             return JSONResponse(

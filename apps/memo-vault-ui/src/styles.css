@@ -866,10 +866,16 @@ button:disabled { opacity: .48; cursor: not-allowed; }
 .auth-agent-id p { margin: 6px 0 0; color: #536982; font-size: 13px; line-height: 1.6; }
 .auth-agent-id-receipt {
   display: grid;
-  gap: 6px;
+  gap: 10px;
   color: #334155;
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+.auth-agent-id-prompt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .auth-agent-id .auth-agent-id-status {
   margin: 0;

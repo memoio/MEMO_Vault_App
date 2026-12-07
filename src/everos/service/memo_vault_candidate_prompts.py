@@ -75,3 +75,49 @@ def native_prompt_in_chinese(prompt: str) -> str:
     result = re.sub(r"\*\*CRITICAL LANGUAGE RULE\*\*:.*?(?=\n\n|$)",
                     lambda match: language_rule, prompt, flags=re.DOTALL)
     return result + "\n\n" + language_rule
+
+
+PREFERENCE_PROMPT_EN = """
+You are extracting "stable, reusable user preferences" for the Memory Agent Vault human review queue. Rely strictly on the user messages below; assistant content is NOT user evidence.
+
+A preference is a tendency or requirement explicitly stated by the user that persistently shapes future responses, formatting, tool usage, or recommendations (e.g., preferred language, tone, structure, verbosity, technical choices, or criteria).
+Do NOT treat personal bio, identity/occupation/status, one-off task instructions, current plans or decisions, to-dos, assistant opinions, or meta-summaries as preferences. Do NOT infer a preference merely because the user asked a question. When uncertain, omit it.
+
+Each preference must include:
+- content: A concise English statement of the preference without adding unsupported details.
+- evidence: A verbatim continuous excerpt copied from a single user message that proves this preference. Do not paraphrase, stitch multiple messages, cite assistant content, or repeat this prompt.
+
+Target user: {target_user}
+User messages:
+{conversation_text}
+
+Return valid JSON only, with no Markdown or commentary. Return an empty array if there are no preferences. Required structure:
+{{"preferences":[{{"content":"Concise English preference description","evidence":"Verbatim excerpt from a user message"}}]}}
+"""
+
+PROFILE_QUALITY_RULES_EN = """
+The following rules take precedence over any examples or inference suggestions above:
+Input contains only the user's own messages. Extract only explicitly stated, long-term reusable identity, profession, ongoing goals, constraints, capabilities, and stable preferences.
+Never infer personality, professional expertise, or long-term preferences from one-off interactions such as asking a question, uploading materials, providing files, or requesting analysis.
+Do not output vague behavioral descriptions such as "The user provided detailed information", "The user wants help", or "The user had a conversation".
+Do not automatically attribute first-person statements inside pasted documents, example personas, or quoted text to the user. If attribution is uncertain, omit it.
+Emit implicit_traits only when the user explicitly self-reports a stable trait—do not guess; return empty lists when there is no reliable information.
+Each description must express a single durable trait in English, referring to the person as "The user" (never include internal user IDs).
+evidence must be a verbatim continuous substring copied from one user message—no paraphrasing, stitching, or added timestamp prefixes.
+Output each fact only once; preserve negations, conditions, time ranges, and numeric differences without merging contradictory facts.
+Write all descriptions and labels in English, while keeping JSON field names in their original format.
+"""
+
+
+def native_prompt_in_english(prompt: str) -> str:
+    """Keep native extraction semantics while enforcing English output."""
+    import re
+    language_rule = (
+        "**CRITICAL LANGUAGE RULE**: All titles, descriptions, summaries, labels, and episode narratives MUST be written in English. "
+        "Even if the source input is in Chinese or another language, rewrite supported facts in clear, natural English. "
+        "Proper nouns, product names, code identifiers, and paths may stay as written; verbatim evidence excerpts must remain exact substrings of the original user message. "
+        "This rule overrides any instruction to match the input language or existing profile language."
+    )
+    result = re.sub(r"\*\*CRITICAL LANGUAGE RULE\*\*:.*?(?=\n\n|$)",
+                    lambda match: language_rule, prompt, flags=re.DOTALL)
+    return result + "\n\n" + language_rule
