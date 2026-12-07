@@ -20,9 +20,9 @@ from .library import PackEvidenceReference, PackSourceMemory
 
 KIND_ORDER = ("fact", "episode", "profile")
 KIND_LABELS = {
-    "fact": "事实",
-    "episode": "情节",
-    "profile": "画像",
+    "fact": "Facts",
+    "episode": "Episodes",
+    "profile": "Profiles",
 }
 SNIPPET_CHARS = 120
 

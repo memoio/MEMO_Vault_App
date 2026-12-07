@@ -130,7 +130,7 @@ def test_vault_identity_and_default_project_are_stable(tmp_path: Path) -> None:
     assert identity["app_id"].startswith("memo_vault_")
     assert identity["user_id"].startswith("user_")
     assert identity["agent_id"].startswith("agent_")
-    assert [(item["project_id"], item["name"]) for item in projects] == [("personal", "个人空间")]
+    assert [(item["project_id"], item["name"]) for item in projects] == [("personal", "Personal Space")]
 
 
 @pytest.mark.asyncio
@@ -139,7 +139,7 @@ async def test_project_api_lists_and_creates_projects(
 ) -> None:
     listed = await vault_client.get("/api/v1/projects")
     assert listed.status_code == 200
-    assert [(item["project_id"], item["name"]) for item in listed.json()["data"]["projects"]] == [("personal", "个人空间")]
+    assert [(item["project_id"], item["name"]) for item in listed.json()["data"]["projects"]] == [("personal", "Personal Space")]
 
     created = await vault_client.post(
         "/api/v1/projects", json={"name": "项目 A", "parent_project_id": "personal"}

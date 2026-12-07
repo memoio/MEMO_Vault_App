@@ -277,7 +277,7 @@ async def test_mcp_pack_billing_records_hierarchy_search_and_pagination(
         assert subjects == {"Claude 研发助手", "Cursor EverOS 助手", "HTTP 自动化脚本"}
         # Verify full hierarchical path is returned
         child_row = next(i for i in res_subtree["items"] if i["grant_subject"] == "Cursor EverOS 助手")
-        assert child_row["project_names"] == ["/个人空间/研发中心/EverOS"]
+        assert child_row["project_names"] == ["/Personal Space/研发中心/EverOS"]
 
         # Hierarchical filter: eng with include_subprojects=false matches ONLY eng (3 rows)
         res_exact = (

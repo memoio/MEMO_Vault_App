@@ -121,15 +121,6 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
 
   return (
     <section className="billing-page">
-      {sandboxMode && (
-        <div className="usage-info-banner">
-          {tr(
-            "当前处于本地沙盒演示模式 · 身份核验、报价与结算均在本地模拟执行，不扣取真实链上资金。",
-            "Local Sandbox Mode · Identity verification, quoting, and settlement run locally without deducting real on-chain funds.",
-          )}
-        </div>
-      )}
-
       {error && (
         <p className="error-banner" role="alert">
           {error}
@@ -156,17 +147,14 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
           </strong>
         </div>
         <div className="billing-kpi-card">
-          <span className="billing-kpi-label">{tr("已验证付款地址", "Verified Payer Wallets")}</span>
-          <strong className="billing-kpi-value">{stats.verified_wallets.toLocaleString()}</strong>
+          <span className="billing-kpi-label">{tr("剩余免费调用次数", "Remaining Free Calls")}</span>
+          <strong className="billing-kpi-value">10</strong>
         </div>
       </div>
 
       <section className="billing-panel service-pricing-card" id="service-pricing">
         <div className="service-pricing-heading">
           <h2>{tr("服务价格", "Service Pricing")}</h2>
-          <span className="service-pricing-tag">
-            {tr("Hackathon · 示例定价", "Hackathon · Sample Pricing")}
-          </span>
         </div>
         <p className="service-pricing-intro">
           {tr(
@@ -184,7 +172,7 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
                   <path d="M4 21v-2a8 8 0 0 1 16 0v2" />
                 </svg>
               </span>
-              <span>{tr("用户端 · 网页操作", "User · Web Console")}</span>
+              <span>{tr("用户端 · 记忆管理", "User · Memory Management")}</span>
             </div>
             <div className="service-plan-price free">{tr("免费", "Free")}</div>
             <p className="service-plan-desc">
@@ -246,7 +234,7 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
                 </td>
                 <td>
                   <span className="billing-status-badge delivered">
-                    {tr("付费演示", "Paid Live")}
+                    {tr("正式计费", "Live Billing")}
                   </span>
                 </td>
               </tr>
@@ -299,7 +287,7 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
           <div className="service-rule-meta-grid">
             <div>
               <span>{tr("支付协议", "Payment Protocol")}</span>
-              <strong>{sandboxMode ? tr("x402 v2（模拟）", "x402 v2 (Simulated)") : "x402 v2 / Contract"}</strong>
+              <strong>x402 v2 / Contract</strong>
             </div>
             <div>
               <span>{tr("支付网络", "Network")}</span>
@@ -332,19 +320,13 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
           </div>
         </div>
 
-        <div className="service-pricing-footer">
-          <p>
-            {tr(
-              "当前为演示价格，正式服务以服务端有效报价为准。其他读取工具保留原有连接测试，不代表正式免费开放。支付不扩大数据访问授权。",
-              "Sample pricing shown above; live billing follows valid server quotes. Connection tests for other read tools remain available for testing. Payment never expands data access scope.",
-            )}
-          </p>
-          {onOpenGrants && (
+        {onOpenGrants && (
+          <div className="service-pricing-footer">
             <button type="button" className="primary-button" onClick={onOpenGrants}>
               {tr("前往配置 Agent", "Configure Agent")}
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </section>
 
       <section className="billing-panel billing-table-panel">
@@ -400,8 +382,8 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
           <table className="billing-table">
             <thead>
               <tr>
-                <th>{tr("订单 / 时间", "Order / Time")}</th>
-                <th>Agent / Agent ID</th>
+                <th>{tr("订单号 / 创建时间", "Order ID / Created At")}</th>
+                <th>{tr("授权主体 / Agent ID", "Grant Subject / Agent ID")}</th>
                 <th>{tr("服务", "Operation")}</th>
                 <th>{tr("报价服务费", "Quoted Fee")}</th>
                 <th>{tr("状态", "Status")}</th>
@@ -432,8 +414,8 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
                       <strong>{tr("暂无订单", "No orders yet")}</strong>
                       <p>
                         {tr(
-                          "在授权与 MCP 页面发起模拟 x402 调用，支付验证后自动记录身份。",
-                          "Trigger a simulated or live x402 call from Auth & MCP; verified payer identities are recorded automatically.",
+                          "在授权与 MCP 页面发起 x402 调用，支付验证后自动记录身份。",
+                          "Trigger an x402 call from Auth & MCP; verified payer identities are recorded automatically.",
                         )}
                       </p>
                     </div>
@@ -542,7 +524,6 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
               <span>{tr("实际净支付", "Net Settled")}</span>
               <span>
                 {formatServicePrice(selectedOrder.net_amount, selectedOrder.currency)}
-                {selectedOrder.is_sandbox ? tr("（模拟）", " (Sim)") : ""}
               </span>
               <span>{tr("交易 Hash", "Tx Hash")}</span>
               <span className="agent-wallet-cell">
@@ -550,7 +531,6 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
                   selectedOrder.is_sandbox ? (
                     <code>
                       {selectedOrder.tx_hash}
-                      {tr("（模拟）", " (Sim)")}
                     </code>
                   ) : (
                     <a

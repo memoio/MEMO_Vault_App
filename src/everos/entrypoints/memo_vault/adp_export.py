@@ -181,7 +181,7 @@ def list_traces(store: VaultStore) -> list[dict[str, Any]]:
                 "source": row["source_type"],
                 "project_id": row["project_id"],
                 "title": titles.get((row["batch_id"], row["conversation_id"]))
-                or f"{source_label} 会话 · {row['conversation_id'][:12]}",
+                or f"{source_label} Session · {row['conversation_id'][:12]}",
                 "tool_call_count": row["calls"],
                 "tool_result_count": row["results"],
                 "consent": consents.get(trace_id, False),

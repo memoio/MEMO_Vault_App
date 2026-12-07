@@ -544,7 +544,7 @@ export default function App() {
     { id: "chatgpt", title: tr("ChatGPT 导出", "ChatGPT Export"), detail: tr("账户导出 ZIP · 对话与来源文件", "Account Export ZIP · Chats & Source Files"), available: true },
     { id: "claude", title: tr("Claude 导出", "Claude Export"), detail: tr("多个本地 ZIP 一次导入 / Manifest JSON", "Multi-ZIP Local Bundle / Manifest JSON"), available: true },
     { id: "agent", title: tr("Cursor / Agent 记录", "Cursor / Agent Logs"), detail: tr("后续支持", "Coming Soon"), available: false },
-    { id: "auto", title: tr("自动抓取", "Auto-Capture"), detail: tr("MVP 不支持", "Not in MVP"), available: false },
+    { id: "auto", title: tr("自动抓取", "Auto-Capture"), detail: tr("即将推出", "Coming Soon"), available: false },
   ] as const;
 
   const [pageId, setPageId] = useState<PageId>(() => {
@@ -1183,7 +1183,7 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand">
           MEMO Vault
-          <span>{tr("本地记忆保险箱 · MVP", "Local Memory Vault · MVP")}</span>
+          <span>{tr("本地记忆保险箱", "Local Memory Vault")}</span>
         </div>
         <nav aria-label={tr("主要功能", "Main navigation")}>
           {pages.map((item) => (
@@ -1409,7 +1409,7 @@ export default function App() {
                   const originLabel = candidateOriginLabel(candidate);
                   return <>
                     <h2>{tr("候选详情", "Candidate Details")}</h2>
-                    <p className="evidence-source">{originLabel} · {projectName(candidate.namespace)}{candidate.origin === "manual" ? ` · ${tr("创建于", "Created")} ${formatDateTime(candidate.created_at, dateLocale)}` : ` · ${candidate.filename}`}<br /><code>{candidate.id}</code></p>
+                    <p className="evidence-source">{originLabel} · {projectName(candidate.namespace)}{candidate.origin === "manual" ? ` · ${tr("创建于", "Created")} ${formatDateTime(candidate.created_at, dateLocale)}` : ` · ${candidate.filename}`}</p>
                     <div className="candidate-editor">
                       <label>{tr("候选记忆内容", "Candidate Content")}<textarea className="candidate-full-content" disabled={candidate.status !== "pending" || busyCandidates.has(candidate.id)} rows={6} value={draft.content} onChange={(event) => setCandidateDrafts((current) => ({ ...current, [candidate.id]: { ...draft, content: event.target.value } }))} /></label>
                       <p className={validEvidence || candidate.origin === "manual" ? "subtle" : "notice error"}>{candidate.origin === "manual" ? tr("由人工填写，不关联原文件或对话；确认后将以“人工新增”标记写入记忆库。", "Entered manually without raw file link; published with a manual-origin tag upon confirmation.") : validEvidence ? (candidate.origin === "import" ? tr("导入原文件已归档；系统未自动核验候选内容与原文是否一致，请人工核对。", "Imported raw file is archived; please verify candidate accuracy against the source.") : tr("已关联归档来源；请核实候选内容。", "Linked to archived source; please verify before confirming.")) : (candidate.origin === "import" ? tr("未找到有效来源；可核实内容后标记为人工新增并确认。", "No valid source found; verify content to mark as manual and confirm.") : tr("候选内容未能由关联来源验证；可核实内容后标记为人工新增并确认。", "Could not verify against linked source; verify content to mark as manual and confirm."))}</p>
@@ -1437,7 +1437,6 @@ export default function App() {
             <div className="empty-state">
               <div className="empty-icon">{page.title.slice(0, 1)}</div>
               <h2>{tr(`${page.title}尚未实现`, `${page.title} is not implemented yet`)}</h2>
-              <p>{tr("当前 MVP 正在实现文件导入和原文归档流程。", "This MVP currently focuses on file import and raw archiving.")}</p>
             </div>
           </section>
         ) : (
@@ -1688,7 +1687,6 @@ export default function App() {
                 <h2>{extractResult?.status === "deferred_tool_messages" ? tr("工具轨迹暂未抽取", "Tool Trajectories Deferred") : extractResult?.status === "unsupported_role_messages" ? tr("没有可抽取的聊天消息", "No Extractable Chat Messages") : extractResult?.status === "no_new_messages" ? tr("没有新的消息需要抽取", "No New Messages to Extract") : extractState === "done" ? tr("本地抽取已完成", "Local Extraction Complete") : tr("原文已安全归档", "Raw Archive Saved")}</h2>
                 <p>{tr(`${batch.original_filename} 已保存到 Vault，包含 ${batch.conversation_count} 个会话和 ${batch.message_count} 条消息。`, `${batch.original_filename} is saved in Vault (${batch.conversation_count} conversations, ${batch.message_count} messages).`)}</p>
                 <dl className="receipt-grid">
-                  <dt>{tr("批次 ID", "Batch ID")}</dt><dd><code>{batch.batch_id}</code></dd>
                   <dt>{tr("项目空间", "Project Space")}</dt><dd>{projectName(batch.project_id)}</dd>
                   <dt>{tr("原文件 SHA-256", "Raw File SHA-256")}</dt><dd><code>{batch.raw_file_hash}</code></dd>
                   <dt>{tr("抽取状态", "Extraction Status")}</dt><dd>{extractResult?.status === "deferred_tool_messages" ? tr("待接入结构化工具轨迹", "Deferred (tool trajectories only)") : extractResult?.status === "unsupported_role_messages" ? tr("已跳过不支持的消息角色", "Skipped unsupported message roles") : extractResult?.status === "no_new_messages" ? tr("已跳过（消息均已存在）", "Skipped (all messages already archived)") : extractState === "done" ? tr("已生成待审核候选", "Candidates ready for review") : extractState === "failed" ? tr("失败，原文保留", "Failed (raw archive preserved)") : tr("未抽取", "Not extracted")}</dd>

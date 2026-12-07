@@ -74,7 +74,6 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
   const [audit, setAudit] = useState<{ grantId: string; rows: AuditRow[]; loading: boolean } | null>(null);
   const [pricePerCall, setPricePerCall] = useState<number | null>(null);
   const [priceCurrency, setPriceCurrency] = useState('USDT');
-  const [sandboxBadge, setSandboxBadge] = useState(false);
   const [identities, setIdentities] = useState<AgentPaymentIdentity[]>([]);
   const [showOnboardingGuide, setShowOnboardingGuide] = useState(false);
   const [guideCopiedKey, setGuideCopiedKey] = useState('');
@@ -123,7 +122,6 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
       setPricePerCall(usageData?.pricing?.price_per_call ?? null);
       if (usageData?.pricing) {
         setPriceCurrency(usageData.pricing.currency);
-        setSandboxBadge(usageData.pricing.sandbox_mode);
         setIdentities(usageData.identities);
       }
       setGrantCache(current => ({ ...current, ...Object.fromEntries(items.map(grant => [grant.id, grant])) }));
@@ -557,7 +555,7 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
     <div className="panel service-price-banner">
       <div className="service-price-banner-info">
         <strong>{tr('Agent 记忆服务价格', 'Agent Memory Service Pricing')}</strong>
-        <span>{tr('网页管理记忆免费 · Agent 上下文构建按次收费 · 示例定价', 'Free web memory management · Per-call billing for Agent context build · Sample pricing')}</span>
+        <span>{tr('网页管理记忆免费 · Agent 上下文构建按次收费', 'Free web memory management · Per-call billing for Agent context build')}</span>
       </div>
       <div className="service-price-banner-right">
         <div className="service-price-banner-amount">
@@ -577,7 +575,6 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
           {status && <span className={`status-chip ${status.gateway_online === undefined ? 'muted-chip' : status.gateway_online ? '' : 'offline-chip'}`}>{status.gateway_online === undefined ? t.gatewayUnknown : status.gateway_online ? t.running : t.gatewayStopped}</span>}
           {status && <span className={`status-chip ${status.paused ? 'offline-chip' : 'muted-chip'}`}>{status.paused ? t.paused : t.accessAllowed}</span>}
         </div>
-        {status && <code className="authorization-gateway-url">{status.gateway_url}</code>}
         <p>{t.intro}</p>
       </div>
       <div className="actions">
@@ -616,7 +613,7 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
           <h2>{tr('Agent 支付身份', 'Agent Payment Identities')}</h2>
           <p className="muted">{tr('根据实际付费调用自动记录付款身份，无需手动配置钱包。Vault Token 决定数据访问权限，支付不扩大授权。', 'Payer identities are automatically recorded from verified paid calls—no manual wallet binding needed. Vault Tokens govern data access; payment never expands scope.')}</p>
         </div>
-        <span className="agent-stage-tag">{sandboxBadge || identities.some(i => i.is_sandbox) ? tr('Hackathon · 模拟', 'Hackathon · Sandbox') : 'BNB Smart Chain'}</span>
+        <span className="agent-stage-tag">BNB Smart Chain</span>
       </div>
       <div className="grant-table-scroll">
         <table className="grant-table agent-identity-table">
@@ -637,7 +634,7 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
                 <td>
                   <span className={item.verified ? 'billing-status-badge delivered' : 'billing-status-badge idle'}>
                     {item.verified
-                      ? (item.is_sandbox ? tr('已验证（模拟）', 'Verified (Sim)') : tr('已验证', 'Verified'))
+                      ? tr('已验证', 'Verified')
                       : tr('尚未付费调用', 'No Paid Calls Yet')}
                   </span>
                 </td>

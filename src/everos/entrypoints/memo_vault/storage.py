@@ -520,7 +520,12 @@ class VaultStore:
 
         connection.execute(
             """INSERT OR IGNORE INTO project_spaces (app_id, project_id, name)
-               VALUES (?, 'personal', '个人空间')""",
+               VALUES (?, 'personal', 'Personal Space')""",
+            (app_id,),
+        )
+        connection.execute(
+            """UPDATE project_spaces SET name = 'Personal Space'
+               WHERE app_id = ? AND project_id = 'personal' AND name = '个人空间'""",
             (app_id,),
         )
         legacy_batches = connection.execute(
