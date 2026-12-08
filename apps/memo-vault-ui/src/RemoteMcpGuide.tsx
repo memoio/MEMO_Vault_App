@@ -31,12 +31,12 @@ export default function RemoteMcpGuide({ grant, url, revealedToken }: { grant: G
   const copyReady = !!grant && grant.status === 'active' && !!credential;
   const example = grant?.mode === 'approved_pack'
     ? tr(
-        '读取我已授权的 Memory Agent Vault 记忆包并整理关键上下文；如触发 x402 计费，请先告知我金额，获我同意后调用 Agentic Wallet 完成支付。',
-        'Read my authorized Memory Agent Vault Memory Pack and summarize key context. If x402 payment is required, show me the fee first and pay via Agentic Wallet after my approval.',
+        '读取我已授权的 Memo Agent Vault 记忆包并整理关键上下文；如触发 x402 计费，请先告知我金额，获我同意后调用 Agentic Wallet 完成支付。',
+        'Read my authorized Memo Agent Vault Memory Pack and summarize key context. If x402 payment is required, show me the fee first and pay via Agentic Wallet after my approval.',
       )
     : tr(
-        '请使用已配置的 Memory Agent Vault MCP，构建与当前项目相关的记忆上下文；若需要付费，请先展示价格与收款方，获得我同意后再支付。',
-        'Use the configured Memory Agent Vault MCP to build memory context relevant to the current project. If payment is required, display the price and recipient first and pay after my approval.',
+        '请使用已配置的 Memo Agent Vault MCP，构建与当前项目相关的记忆上下文；若需要付费，请先展示价格与收款方，获得我同意后再支付。',
+        'Use the configured Memo Agent Vault MCP to build memory context relevant to the current project. If payment is required, display the price and recipient first and pay after my approval.',
       );
   const clientName = clients.find(item => item.id === client)?.name ?? tr('客户端', 'Client');
   const details: Record<Client, { title: string; intro: string; steps: string[]; verify: string }> = {

@@ -48,7 +48,7 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
     { value: "", label: tr("全部状态", "All Statuses"), dotColor: "#64748b" },
     { value: "pending", label: tr("待支付", "Pending"), dotColor: "#d97706" },
     { value: "delivered", label: tr("已完成", "Completed"), dotColor: "#16a34a" },
-    { value: "settled", label: tr("待重试", "Retry Pending"), dotColor: "#2563eb" },
+    { value: "settled", label: tr("待重试", "Retry Pending"), dotColor: "#0079f2" },
     { value: "failed", label: tr("支付失败", "Payment Failed"), dotColor: "#dc2626" },
     { value: "settled_undelivered", label: tr("待退款", "Refund Pending"), dotColor: "#ea580c" },
     { value: "cancelled", label: tr("已取消", "Cancelled"), dotColor: "#94a3b8" },

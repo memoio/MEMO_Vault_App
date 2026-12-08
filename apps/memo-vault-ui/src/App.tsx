@@ -13,6 +13,7 @@ import KnowledgeExport from "./KnowledgeExport";
 import WebDataExport from "./WebDataExport";
 import TrackInventory from "./TrackInventory";
 import AdpExport from "./AdpExport";
+import memoLogoBlue from "./assets/memo-logo-blue.png";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import {
   cancelPreview,
@@ -1182,8 +1183,11 @@ export default function App() {
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
-          Memory Agent Vault
-          <span>{tr("本地记忆保险箱", "Local Memory Agent Vault")}</span>
+          <img className="brand-logo" src={memoLogoBlue} alt="Memo Agent Vault" />
+          <div className="brand-text">
+            Memo Agent Vault
+            <span>{tr("本地记忆保险箱", "Local Memo Agent Vault")}</span>
+          </div>
         </div>
         <nav aria-label={tr("主要功能", "Main navigation")}>
           {pages.map((item) => (
@@ -1448,7 +1452,7 @@ export default function App() {
               ))}
             </div>
 
-            {healthError ? <div className="notice error">{healthError}{tr("。请先启动本地 Memory Agent Vault API。", ". Please start the local Memory Agent Vault API first.")}</div> : null}
+            {healthError ? <div className="notice error">{healthError}{tr("。请先启动本地 Memo Agent Vault API。", ". Please start the local Memo Agent Vault API first.")}</div> : null}
             {error ? <div className="notice error" role="alert">{error}</div> : null}
 
             {step === 0 ? (

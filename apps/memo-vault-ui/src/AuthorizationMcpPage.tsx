@@ -21,9 +21,11 @@ const AG_LOGIN_PROMPT = 'Sign in to my Agentic Wallet';
 const liveOps: GatewayOperation[] = ['search_memory', 'get_memory', 'build_context', 'get_evidence'];
 const kinds: PackKind[] = ['episode', 'profile'];
 const pageSize = 20;
-const initial: GrantInput = { subject: '', purpose: '', mode: 'live_scope', project_ids: [], kinds,
+const initial: GrantInput = {
+  subject: '', purpose: '', mode: 'live_scope', project_ids: [], kinds,
   operations: ['search_memory', 'get_memory', 'build_context'], expires_in_hours: 24, token_budget: 4000,
-  evidence_mode: 'none', requests_per_minute: 30, confirm_transfer: false, confirm_future_allow: false };
+  evidence_mode: 'none', requests_per_minute: 30, confirm_transfer: false, confirm_future_allow: false
+};
 const message = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDraftUsed, onOpenBilling }: {
@@ -100,8 +102,8 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
     'Check my current Agentic Wallet sign-in status, BNB Smart Chain wallet address, Agent ID, payment token balance, and remaining x402 spending allowance. Read-only check—do not execute any transaction.',
   );
   const agFirstTaskPrompt = tr(
-    '请使用已配置的 Memory Agent Vault MCP，检索与当前项目相关的历史记忆，构建任务上下文。若需要付费，请先向我展示服务价格、网络、币种及收款方，获得我的同意后再支付。',
-    'Use the configured Memory Agent Vault MCP to retrieve historical memories relevant to this project and build task context. If payment is required, show me the service fee, network, currency, and recipient first, and wait for my approval before paying.',
+    '请使用已配置的 Memo Agent Vault MCP，检索与当前项目相关的历史记忆，构建任务上下文。若需要付费，请先向我展示服务价格、网络、币种及收款方，获得我的同意后再支付。',
+    'Use the configured Memo Agent Vault MCP to retrieve historical memories relevant to this project and build task context. If payment is required, show me the service fee, network, currency, and recipient first, and wait for my approval before paying.',
   );
 
   async function refresh(offset = grantOffset, bucket = grantBucket) {
@@ -160,9 +162,11 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
   }, [selectedId, configSelectedId, selected?.version, selected?.status, configSelected?.version, configSelected?.status, sessionTokens]);
   useEffect(() => {
     if (!draft) return;
-    setForm({ ...initial, mode: 'approved_pack', project_ids: draft.project_ids, kinds: draft.kinds,
+    setForm({
+      ...initial, mode: 'approved_pack', project_ids: draft.project_ids, kinds: draft.kinds,
       operations: ['get_pack_info', 'read_memory_pack'], token_budget: draft.token_budget,
-      evidence_mode: draft.evidence_mode, draft_id: draft.draft_id });
+      evidence_mode: draft.evidence_mode, draft_id: draft.draft_id
+    });
     setShowForm(true);
   }, [draft]);
 
@@ -188,9 +192,11 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
   }
   function beginCreate(previous?: Grant) {
     if (previous?.status === 'active' && !window.confirm(t.duplicateConfirm)) return;
-    setForm(previous ? { ...initial, mode: previous.mode, subject: previous.subject, purpose: previous.purpose,
+    setForm(previous ? {
+      ...initial, mode: previous.mode, subject: previous.subject, purpose: previous.purpose,
       project_ids: previous.project_ids, kinds: previous.kinds, operations: previous.mode === 'live_scope' ? previous.operations : initial.operations,
-      evidence_mode: previous.evidence_mode, token_budget: previous.token_budget, expires_in_hours: 24 } : initial);
+      evidence_mode: previous.evidence_mode, token_budget: previous.token_budget, expires_in_hours: 24
+    } : initial);
     creationRequest.current = { payload: '', key: '' };
     setShowForm(true); setError('');
   }
@@ -541,13 +547,17 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
   const paymentPolicyPrompt = pricePerCall === null
     ? ""
     : tr(
-        `请使用已配置的 Memory Agent Vault MCP。付款前展示服务、BSC 网络、币种、金额和收款地址，并等待我确认。单次最高 ${formatPerCallPrice(pricePerCall, priceCurrency)}，超过上限就停止。付款成功后使用原订单继续交付，避免重复扣费。`,
-        `Use the configured Memory Agent Vault MCP. Before paying, display the operation, BSC network, currency, amount, and recipient address and wait for my confirmation. Cap each call at ${formatPerCallPrice(pricePerCall, priceCurrency)}—stop if exceeded. After settlement, reuse the original order for delivery to avoid duplicate charges.`,
+        `请使用已配置的 Memo Agent Vault MCP。付款前展示服务、BSC 网络、币种、金额和收款地址，并等待我确认。单次最高 ${formatPerCallPrice(pricePerCall, priceCurrency)}，超过上限就停止。付款成功后使用原订单继续交付，避免重复扣费。`,
+        `Use the configured Memo Agent Vault MCP. Before paying, display the operation, BSC network, currency, amount, and recipient address and wait for my confirmation. Cap each call at ${formatPerCallPrice(pricePerCall, priceCurrency)}—stop if exceeded. After settlement, reuse the original order for delivery to avoid duplicate charges.`,
       );
   const mcpUrl = 'https://memo-vault-app-test-gpu.memolabs.net/mcp';
-  const template = configSelected && status ? (tab === 'mcp' ? JSON.stringify({ url: mcpUrl, transport: 'streamable-http', headers: { Authorization: 'Bearer <YOUR_TOKEN>' } }, null, 2) : tab === 'mcp-local' ? JSON.stringify({ mcpServers: { 'memo-vault': {
-    command: 'everos', args: ['vault-mcp', '--gateway', status.gateway_url], env: { MEMO_VAULT_TOKEN: '<YOUR_TOKEN>' },
-  } } }, null, 2) : `curl -X POST '${status.gateway_url}/api/v1/external/${configSelected.mode === 'approved_pack' ? `packs/${configSelected.pack_id}/deliver` : 'context/build'}' \\\n  -H 'Authorization: Bearer <YOUR_TOKEN>' \\\n  -H 'Content-Type: application/json' \\\n  -d '${JSON.stringify(configSelected.mode === 'approved_pack' ? {} : { project_ids: configSelected.project_ids, query: '<KEYWORD>', token_budget: Math.min(4000, configSelected.token_budget) })}'`) : '';
+  const template = configSelected && status ? (tab === 'mcp' ? JSON.stringify({ url: mcpUrl, transport: 'streamable-http', headers: { Authorization: 'Bearer <YOUR_TOKEN>' } }, null, 2) : tab === 'mcp-local' ? JSON.stringify({
+    mcpServers: {
+      'memo-vault': {
+        command: 'everos', args: ['vault-mcp', '--gateway', status.gateway_url], env: { MEMO_VAULT_TOKEN: '<YOUR_TOKEN>' },
+      }
+    }
+  }, null, 2) : `curl -X POST '${status.gateway_url}/api/v1/external/${configSelected.mode === 'approved_pack' ? `packs/${configSelected.pack_id}/deliver` : 'context/build'}' \\\n  -H 'Authorization: Bearer <YOUR_TOKEN>' \\\n  -H 'Content-Type: application/json' \\\n  -d '${JSON.stringify(configSelected.mode === 'approved_pack' ? {} : { project_ids: configSelected.project_ids, query: '<KEYWORD>', token_budget: Math.min(4000, configSelected.token_budget) })}'`) : '';
 
   const isCredentialError = connectionError.includes('凭证') || connectionError.toLowerCase().includes('token');
 
@@ -587,23 +597,23 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
       {(['all', 'active', 'history'] as const).map(bucket => <button key={bucket} className={grantBucket === bucket ? 'primary-button' : 'secondary-button'} aria-pressed={grantBucket === bucket} onClick={() => { setGrantBucket(bucket); setGrantOffset(0); void refresh(0, bucket); }}>{bucket === 'all' ? t.allGrants : bucket === 'active' ? t.activeGrants : t.historyGrants}</button>)}
     </div><span className="muted">{t.pageSummary(grantTotal ? grantOffset + 1 : 0, Math.min(grantOffset + grants.length, grantTotal), grantTotal)}</span></div>
     <div className="panel grant-table-scroll"><table className="grant-table"><thead><tr>
-      {[t.subject,t.projects,t.operations,t.expires,t.purpose,t.status,''].map((label, i) => <th key={i}>{label}</th>)}
+      {[t.subject, t.projects, t.operations, t.expires, t.purpose, t.status, ''].map((label, i) => <th key={i}>{label}</th>)}
     </tr></thead><tbody>
-      {grants.map(grant => <tr key={grant.id} className={grant.id === selectedId ? 'grant-selected' : ''}>
-        <td><button className="grant-subject" onClick={() => setSelectedId(grant.id)}>{grant.subject}</button><small>{grant.mode === 'live_scope' ? t.live : t.fixed}</small><code>{grant.fingerprint}</code>{grant.last_used_at && <small>{t.lastUsed}: {new Date(grant.last_used_at).toLocaleString(dateLocale)}</small>}</td>
-        <td>{grant.project_ids.map(id => <div key={id}>{projects.find(p => p.project_id === id)?.name ?? id}</div>)}</td>
-        <td>{grant.operations.map(op => <div key={op}><code>{op}</code></div>)}</td>
-        <td>{new Date(grant.expires_at).toLocaleString(dateLocale)}<small>{grant.status === 'active' && new Date(grant.expires_at).getTime() - Date.now() < 86400000 ? '< 24h' : ''}</small></td>
-        <td>{grant.purpose}</td><td><span className="status-chip muted-chip">{t[grant.status]}</span></td>
-        <td><div className="actions grant-actions">
-          {grant.status === 'active' && <><button disabled={busy} className="grant-action grant-action-danger" onClick={() => void mutate('revoke',grant)}>{t.revoke}</button><button disabled={busy} className="grant-action" onClick={() => void mutate('rotate',grant)}>{t.rotate}</button></>}
-          {grant.status !== 'active' && <button disabled={busy} className="grant-action grant-action-danger" onClick={() => void mutate('delete',grant)}>{t.deleteGrant}</button>}
-          <button disabled={busy} className="grant-action" onClick={() => beginCreate(grant)}>{t.recreate}</button>
-          <button className="grant-action" onClick={() => void showAudit(grant)}>{t.audit}</button>
-        </div></td>
-      </tr>)}
-      {!grants.length && <tr><td colSpan={7}>{loading ? t.loading : t.empty}</td></tr>}
-    </tbody></table><div className="grant-pagination"><button className="secondary-button" disabled={loading || grantOffset === 0} onClick={() => void refresh(Math.max(0, grantOffset - pageSize))}>{t.previousPage}</button><button className="secondary-button" disabled={loading || grantOffset + grants.length >= grantTotal} onClick={() => void refresh(grantOffset + pageSize)}>{t.nextPage}</button><button className="secondary-button" disabled={loading} onClick={() => void refresh()}>{t.refresh}</button></div></div>
+        {grants.map(grant => <tr key={grant.id} className={grant.id === selectedId ? 'grant-selected' : ''}>
+          <td><button className="grant-subject" onClick={() => setSelectedId(grant.id)}>{grant.subject}</button><small>{grant.mode === 'live_scope' ? t.live : t.fixed}</small><code>{grant.fingerprint}</code>{grant.last_used_at && <small>{t.lastUsed}: {new Date(grant.last_used_at).toLocaleString(dateLocale)}</small>}</td>
+          <td>{grant.project_ids.map(id => <div key={id}>{projects.find(p => p.project_id === id)?.name ?? id}</div>)}</td>
+          <td>{grant.operations.map(op => <div key={op}><code>{op}</code></div>)}</td>
+          <td>{new Date(grant.expires_at).toLocaleString(dateLocale)}<small>{grant.status === 'active' && new Date(grant.expires_at).getTime() - Date.now() < 86400000 ? '< 24h' : ''}</small></td>
+          <td>{grant.purpose}</td><td><span className="status-chip muted-chip">{t[grant.status]}</span></td>
+          <td><div className="actions grant-actions">
+            {grant.status === 'active' && <><button disabled={busy} className="grant-action grant-action-danger" onClick={() => void mutate('revoke', grant)}>{t.revoke}</button><button disabled={busy} className="grant-action" onClick={() => void mutate('rotate', grant)}>{t.rotate}</button></>}
+            {grant.status !== 'active' && <button disabled={busy} className="grant-action grant-action-danger" onClick={() => void mutate('delete', grant)}>{t.deleteGrant}</button>}
+            <button disabled={busy} className="grant-action" onClick={() => beginCreate(grant)}>{t.recreate}</button>
+            <button className="grant-action" onClick={() => void showAudit(grant)}>{t.audit}</button>
+          </div></td>
+        </tr>)}
+        {!grants.length && <tr><td colSpan={7}>{loading ? t.loading : t.empty}</td></tr>}
+      </tbody></table><div className="grant-pagination"><button className="secondary-button" disabled={loading || grantOffset === 0} onClick={() => void refresh(Math.max(0, grantOffset - pageSize))}>{t.previousPage}</button><button className="secondary-button" disabled={loading || grantOffset + grants.length >= grantTotal} onClick={() => void refresh(grantOffset + pageSize)}>{t.nextPage}</button><button className="secondary-button" disabled={loading} onClick={() => void refresh()}>{t.refresh}</button></div></div>
 
     {revealed?.grantId === selectedId && <div className="panel secret-reveal"><div><strong>{tr('授权凭证已生成', 'Grant Token Issued')}</strong><code className="issued-token">{revealed.token}</code><small>{revealed.payment ? tr(`已完成按 Token 支付 ${formatFee(revealed.payment.amount_usdc)} ${revealed.payment.currency}（${revealed.payment.sandbox_mode ? '沙盒回执' : '链上 Tx'}：${revealed.payment.tx_hash.slice(0, 14)}…）· 凭证已记入「用量与支付」。`, `Paid ${formatFee(revealed.payment.amount_usdc)} ${revealed.payment.currency} (${revealed.payment.sandbox_mode ? 'Sandbox Receipt' : 'On-chain Tx'}: ${revealed.payment.tx_hash.slice(0, 14)}…) · Recorded in Usage & Billing.`) : tr('凭证已加密保存，可在授权有效期内再次使用。', 'Token is stored encrypted and reusable throughout the grant validity period.')}</small></div><div className="actions"><button className="secondary-button" onClick={() => void copy(revealed.token)}>{t.revealCopy}</button><button className="secondary-button" onClick={() => { setToken(revealed.token); setRevealed(null); }}>{t.connection}</button></div></div>}
 
@@ -669,11 +679,11 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
         <label>{t.token}<input key={selectedId} disabled={busy} type="password" value={token} autoComplete="new-password" placeholder="mv_…" onChange={e => { setToken(e.target.value); setResult(null); setConnectionError(''); }} onBlur={e => { const value = e.target.value.trim(); const id = selectedId; if (!id || !value || sessionTokens[id] === value) return; void verifyGrantToken(id, value).then(result => { if (result.matches && selectedIdRef.current === id && tokenRef.current.trim() === value) setSessionTokens(current => ({ ...current, [id]: value })); else if (!result.matches && selectedIdRef.current === id && tokenRef.current.trim() === value) setConnectionError(tr('凭证与所选授权不匹配。', 'Token does not match the selected grant.')); }).catch(() => { if (selectedIdRef.current === id) setConnectionError(tr('无法验证凭证，请检查 Vault 服务。', 'Unable to verify token. Please check Vault service.')); }); }} /></label><small>{t.tokenHint}</small>
         <label>{t.tool}<select aria-label={t.tool} disabled={busy} value={operation} onChange={e => { setOperation(e.target.value as GatewayOperation); setResult(null); setConnectionError(''); }}>{(selected?.operations ?? ['search_memory']).map(op => <option key={op} value={op}>{op === 'get_pack_info' ? t.checkingAccess : op === 'read_memory_pack' ? t.actualDelivery : op}</option>)}</select></label>
         {selected?.mode === 'live_scope' && <label>{t.projects}<select aria-label={t.projects} disabled={busy} value={project} onChange={e => { setProject(e.target.value); setResult(null); setConnectionError(''); }}>{selected.project_ids.map(id => <option key={id} value={id}>{projects.find(p => p.project_id === id)?.full_path ?? id}</option>)}</select></label>}
-        {['search_memory','build_context'].includes(operation) && <label>{t.query}<input disabled={busy} value={query} onChange={e => { setQuery(e.target.value); setResult(null); setConnectionError(''); }} /></label>}
-        {['get_memory','get_evidence'].includes(operation) && <label>{t.memory}<input disabled={busy} value={memoryId} onChange={e => { setMemoryId(e.target.value); setResult(null); setConnectionError(''); }} /></label>}
+        {['search_memory', 'build_context'].includes(operation) && <label>{t.query}<input disabled={busy} value={query} onChange={e => { setQuery(e.target.value); setResult(null); setConnectionError(''); }} /></label>}
+        {['get_memory', 'get_evidence'].includes(operation) && <label>{t.memory}<input disabled={busy} value={memoryId} onChange={e => { setMemoryId(e.target.value); setResult(null); setConnectionError(''); }} /></label>}
         {operation === 'get_evidence' && <label>{t.evidence}<input disabled={busy} value={evidenceId} onChange={e => { setEvidenceId(e.target.value); setResult(null); setConnectionError(''); }} /></label>}
         <div className="actions">
-          <button className="primary-button" disabled={busy || simBusy || !selected || !token || !status || !status.gateway_online || status.paused || selected.status !== 'active' || (['search_memory','build_context'].includes(operation) && !query.trim()) || (['get_memory','get_evidence'].includes(operation) && !memoryId) || (operation === 'get_evidence' && !evidenceId)} onClick={() => void runTest()}>{t.run}</button>
+          <button className="primary-button" disabled={busy || simBusy || !selected || !token || !status || !status.gateway_online || status.paused || selected.status !== 'active' || (['search_memory', 'build_context'].includes(operation) && !query.trim()) || (['get_memory', 'get_evidence'].includes(operation) && !memoryId) || (operation === 'get_evidence' && !evidenceId)} onClick={() => void runTest()}>{t.run}</button>
           <button type="button" className="secondary-button" disabled={busy || simBusy || !selected} onClick={() => void startSimulateX402()}>
             {simBusy ? tr('准备中…', 'Preparing…') : tr('模拟 x402 调用', 'Simulate x402 Call')}
           </button>
@@ -698,7 +708,7 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
           <div className="ag-guide-head">
             <div>
               <h2 id="ag-guide-title">{tr('Agent 接入指引', 'Agent Onboarding Guide')}</h2>
-              <p className="muted">{tr('在您自己的 AI Agent 中配置钱包与 Memory Agent Vault，完成记忆服务调用。', 'Configure Agentic Wallet and Memory Agent Vault in your own AI Agent to invoke memory services.')}</p>
+              <p className="muted">{tr('在您自己的 AI Agent 中配置钱包与 Memo Agent Vault，完成记忆服务调用。', 'Configure Agentic Wallet and Memo Agent Vault in your own AI Agent to invoke memory services.')}</p>
             </div>
             <button type="button" className="secondary-button" onClick={() => setShowOnboardingGuide(false)}>{tr('关闭', 'Close')}</button>
           </div>
@@ -754,7 +764,7 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
               </div>
             </li>
             <li>
-              <h4>{tr('配置 Memory Agent Vault MCP', 'Configure Memory Agent Vault MCP')}</h4>
+              <h4>{tr('配置 Memo Agent Vault MCP', 'Configure Memo Agent Vault MCP')}</h4>
               <p>{tr('在「授权与 MCP」中创建 Agent 访问授权，选择对应主体并复制专属 MCP 配置，将其添加到同一个 Agent 环境中。请勿公开 Token。', 'Create an Agent access grant in Auth & MCP, select the subject, copy its dedicated MCP config, and add it to the same Agent environment. Keep your token private.')}</p>
               <div className="actions">
                 <button type="button" className="secondary-button" onClick={() => { setShowOnboardingGuide(false); mcpPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>
@@ -769,7 +779,7 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
             </li>
             <li>
               <h4>{tr('开始使用记忆服务', 'Start Using Memory Services')}</h4>
-              <p>{tr('将以下示例任务发送给 Agent。Agent 根据访问授权调用记忆，并按用户同意及钱包安全规则完成支付。', 'Send the sample task prompt below to your Agent. It will call Memory Agent Vault within the authorized scope and settle payments according to your approval and wallet limits.')}</p>
+              <p>{tr('将以下示例任务发送给 Agent。Agent 根据访问授权调用记忆，并按用户同意及钱包安全规则完成支付。', 'Send the sample task prompt below to your Agent. It will call Memo Agent Vault within the authorized scope and settle payments according to your approval and wallet limits.')}</p>
               <div className="ag-copy-box">
                 <div className="ag-copy-box-head">
                   <span>{tr('复制内容', 'Snippet')}</span>
@@ -901,19 +911,19 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
     )}
     {showForm && <div className="modal-backdrop"><form className="panel grant-dialog" role="dialog" aria-modal="true" aria-labelledby="grant-title" onSubmit={e => { e.preventDefault(); void submit(); }}>
       <h2 id="grant-title">{t.newGrant}</h2>
-      <label>{t.subject}<input required maxLength={120} value={form.subject} onChange={e => setForm({ ...form, subject:e.target.value })} placeholder="agent:dev-assistant" /></label>
-      <label>{t.purpose}<input required maxLength={500} value={form.purpose} onChange={e => setForm({...form,purpose:e.target.value})} /></label>
-      <label>{t.mode}<select value={form.mode} disabled={!!draft} onChange={e => setForm({...form,mode:e.target.value as GrantInput['mode']})}><option value="live_scope">{t.live}</option><option value="approved_pack">{t.fixed}</option></select></label>
+      <label>{t.subject}<input required maxLength={120} value={form.subject} onChange={e => setForm({ ...form, subject: e.target.value })} placeholder="agent:dev-assistant" /></label>
+      <label>{t.purpose}<input required maxLength={500} value={form.purpose} onChange={e => setForm({ ...form, purpose: e.target.value })} /></label>
+      <label>{t.mode}<select value={form.mode} disabled={!!draft} onChange={e => setForm({ ...form, mode: e.target.value as GrantInput['mode'] })}><option value="live_scope">{t.live}</option><option value="approved_pack">{t.fixed}</option></select></label>
       {form.mode === 'approved_pack' && !form.draft_id ? <div><p>{t.fixedHint}</p><button type="button" className="secondary-button" onClick={onOpenPack}>{t.openPack}</button></div> : <>
         {form.mode === 'approved_pack' && <p role="status" className="muted">{t.draftReady}{tr(`（含 ${draft?.included_count ?? 0} 条记忆，2 小时内有效）`, ` (${draft?.included_count ?? 0} memories included, valid for 2 hours)`)}</p>}
-        <fieldset disabled={form.mode === 'approved_pack'}><legend>{t.projects}</legend>{projects.map(p => <label className="grant-check" key={p.project_id}><input type="checkbox" checked={form.project_ids.includes(p.project_id)} onChange={e => setForm({...form,project_ids:e.target.checked ? [...form.project_ids,p.project_id] : form.project_ids.filter(id => id !== p.project_id)})} />{p.name}</label>)}</fieldset>
-        <fieldset disabled={form.mode === 'approved_pack'}><legend>{t.kinds}</legend>{kinds.map(kind => <label className="grant-check" key={kind}><input type="checkbox" checked={form.kinds.includes(kind)} onChange={e => setForm({...form,kinds:e.target.checked ? [...form.kinds,kind] : form.kinds.filter(k => k !== kind)})} />{t[kind]}</label>)}</fieldset>
-        {form.mode === 'live_scope' && <fieldset><legend>{t.operations}</legend>{liveOps.map(op => <label className="grant-check" key={op}><input type="checkbox" checked={form.operations.includes(op)} onChange={e => setForm({...form,operations:e.target.checked ? [...form.operations,op] : form.operations.filter(o => o !== op), ...(e.target.checked && op === 'get_evidence' ? {evidence_mode:'snippet' as const} : {})})} />{op}</label>)}<small>{t.planned}</small></fieldset>}
-        <div className="grant-form-row"><label>{t.hours}<input required type="number" min={1} max={720} value={form.expires_in_hours} onChange={e => setForm({...form,expires_in_hours:Number(e.target.value)})} /></label><label>{t.budget}<input required type="number" min={100} max={32000} disabled={form.mode === 'approved_pack'} value={form.token_budget} onChange={e => setForm({...form,token_budget:Number(e.target.value)})} /></label></div>
-        <label>{t.rate}<input type="number" required min={1} max={120} value={form.requests_per_minute} onChange={e => setForm({...form,requests_per_minute:Number(e.target.value)})} /></label>
-        <label>{t.evidencePermission}<select value={form.evidence_mode} disabled={form.mode === 'approved_pack'} onChange={e => setForm({...form,evidence_mode:e.target.value as GrantInput['evidence_mode'],operations:e.target.value === 'snippet' ? form.operations : form.operations.filter(o => o !== 'get_evidence')})}><option value="none">{t.none}</option><option value="id">{t.ids}</option><option value="snippet">{t.snippets}</option></select></label>
-        {form.mode === 'live_scope' && <label className="grant-check"><input type="checkbox" checked={form.confirm_future_allow} onChange={e => setForm({...form,confirm_future_allow:e.target.checked})} />{t.future}</label>}
-        <label className="grant-check"><input type="checkbox" checked={form.confirm_transfer} onChange={e => setForm({...form,confirm_transfer:e.target.checked})} />{t.transfer}</label>
+        <fieldset disabled={form.mode === 'approved_pack'}><legend>{t.projects}</legend>{projects.map(p => <label className="grant-check" key={p.project_id}><input type="checkbox" checked={form.project_ids.includes(p.project_id)} onChange={e => setForm({ ...form, project_ids: e.target.checked ? [...form.project_ids, p.project_id] : form.project_ids.filter(id => id !== p.project_id) })} />{p.name}</label>)}</fieldset>
+        <fieldset disabled={form.mode === 'approved_pack'}><legend>{t.kinds}</legend>{kinds.map(kind => <label className="grant-check" key={kind}><input type="checkbox" checked={form.kinds.includes(kind)} onChange={e => setForm({ ...form, kinds: e.target.checked ? [...form.kinds, kind] : form.kinds.filter(k => k !== kind) })} />{t[kind]}</label>)}</fieldset>
+        {form.mode === 'live_scope' && <fieldset><legend>{t.operations}</legend>{liveOps.map(op => <label className="grant-check" key={op}><input type="checkbox" checked={form.operations.includes(op)} onChange={e => setForm({ ...form, operations: e.target.checked ? [...form.operations, op] : form.operations.filter(o => o !== op), ...(e.target.checked && op === 'get_evidence' ? { evidence_mode: 'snippet' as const } : {}) })} />{op}</label>)}<small>{t.planned}</small></fieldset>}
+        <div className="grant-form-row"><label>{t.hours}<input required type="number" min={1} max={720} value={form.expires_in_hours} onChange={e => setForm({ ...form, expires_in_hours: Number(e.target.value) })} /></label><label>{t.budget}<input required type="number" min={100} max={32000} disabled={form.mode === 'approved_pack'} value={form.token_budget} onChange={e => setForm({ ...form, token_budget: Number(e.target.value) })} /></label></div>
+        <label>{t.rate}<input type="number" required min={1} max={120} value={form.requests_per_minute} onChange={e => setForm({ ...form, requests_per_minute: Number(e.target.value) })} /></label>
+        <label>{t.evidencePermission}<select value={form.evidence_mode} disabled={form.mode === 'approved_pack'} onChange={e => setForm({ ...form, evidence_mode: e.target.value as GrantInput['evidence_mode'], operations: e.target.value === 'snippet' ? form.operations : form.operations.filter(o => o !== 'get_evidence') })}><option value="none">{t.none}</option><option value="id">{t.ids}</option><option value="snippet">{t.snippets}</option></select></label>
+        {form.mode === 'live_scope' && <label className="grant-check"><input type="checkbox" checked={form.confirm_future_allow} onChange={e => setForm({ ...form, confirm_future_allow: e.target.checked })} />{t.future}</label>}
+        <label className="grant-check"><input type="checkbox" checked={form.confirm_transfer} onChange={e => setForm({ ...form, confirm_transfer: e.target.checked })} />{t.transfer}</label>
         {needsPackPayment && draft && (
           <div className="grant-payment-card">
             <div className="grant-payment-header">

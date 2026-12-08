@@ -8,6 +8,7 @@ import {
 } from "react";
 import { LanguageSwitch, localizeServerText, useI18n, type Locale } from "./i18n";
 import { ownerFetch, setOwnerCsrf } from "./ownerSession";
+import memoLogoBlue from "./assets/memo-logo-blue.png";
 
 export type AuthUser = {
   id: string;
@@ -47,6 +48,75 @@ function extractErrorMessage(payload: unknown, fallback: string, locale: Locale)
 const AGENT_CLAIM_PROMPT =
   "Use my signed-in Binance Agentic Wallet to claim MEMO Agent Vault. Follow https://access.memolabs.net/step5-agent.md to call the MEMO API. Return my existing ID if already claimed. For a first claim, wait for my confirmation before each required USDT approval and registration payment. Verify the receipt and return my MEMO Agent ID, wallet address, and transaction hash.";
 
+function MailIcon() {
+  return (
+    <svg className="auth-input-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="5" width="18" height="14" rx="2.5" />
+      <path d="m3.5 7 8.5 6 8.5-6" />
+    </svg>
+  );
+}
+
+function LockIcon() {
+  return (
+    <svg className="auth-input-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="4" y="11" width="16" height="10" rx="2.5" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </svg>
+  );
+}
+
+function EyeIcon({ open }: { open: boolean }) {
+  return open ? (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  ) : (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a18.2 18.2 0 0 1-3.3 4.3" />
+      <path d="M6.6 6.6A18 18 0 0 0 2 12s3.6 7 10 7a10.2 10.2 0 0 0 5.4-1.6" />
+      <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+      <path d="m2 2 20 20" />
+    </svg>
+  );
+}
+
+function AuthBackgroundWaves() {
+  return (
+    <div className="auth-bg-waves" aria-hidden="true">
+      <svg viewBox="0 0 1440 900" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="authWaveGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#93cbff" stopOpacity="0.45" />
+            <stop offset="55%" stopColor="#cce7ff" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#0079f2" stopOpacity="0.16" />
+          </linearGradient>
+          <linearGradient id="authWaveGrad2" x1="100%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#6eb8ff" stopOpacity="0.35" />
+            <stop offset="100%" stopColor="#ffffff" stopOpacity="0.65" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M0,620 C260,540 440,800 760,740 C1060,684 1240,470 1440,560 L1440,900 L0,900 Z"
+          fill="url(#authWaveGrad1)"
+        />
+        <path
+          d="M0,730 C320,660 540,860 880,790 C1160,732 1300,610 1440,670 L1440,900 L0,900 Z"
+          fill="url(#authWaveGrad2)"
+        />
+        <path
+          d="M0,690 C280,610 490,820 820,765 C1120,715 1290,540 1440,615"
+          fill="none"
+          stroke="#ffffff"
+          strokeOpacity="0.72"
+          strokeWidth="2.5"
+        />
+      </svg>
+    </div>
+  );
+}
+
 function normalizeAgentIdSuffix(raw: string): string {
   const trimmed = raw.trim().toLowerCase();
   if (!trimmed) return "";
@@ -70,6 +140,9 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
   const [promptCopied, setPromptCopied] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [keepSignedIn, setKeepSignedIn] = useState(true);
+  const [forgotHint, setForgotHint] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -327,11 +400,12 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
   if (checking) {
     return (
       <main className="owner-login">
+        <AuthBackgroundWaves />
         <div className="auth-lang-corner">
           <LanguageSwitch />
         </div>
         <div className="auth-card auth-checking">
-          <div className="auth-brand-mark">MV</div>
+          <img className="auth-brand-logo" src={memoLogoBlue} alt="Memo Agent Vault" />
           <p className="subtle">{tr("正在检查登录状态…", "Checking session status…")}</p>
         </div>
       </main>
@@ -348,16 +422,18 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
 
   return (
     <main className="owner-login">
+      <AuthBackgroundWaves />
       <div className="auth-lang-corner">
         <LanguageSwitch />
       </div>
       <div className="auth-card">
+        <div className="auth-card-accent" aria-hidden="true" />
         <div className="auth-header">
-          <div className="auth-brand-mark">MV</div>
-          <div>
-            <h1>Memory Agent Vault</h1>
+          <img className="auth-brand-logo" src={memoLogoBlue} alt="Memo Agent Vault" />
+          <div className="auth-header-text">
+            <h1>Memo Agent Vault</h1>
             <p className="subtle">
-              {tr("本地优先的个人记忆保险箱与 MCP 控制台", "Local-first Personal Memory Agent Vault & MCP Console")}
+              {tr("AI Agent 的链上身份与长期记忆", "On-chain Identity & Memory for AI Agents")}
             </p>
           </div>
         </div>
@@ -371,6 +447,7 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
             onClick={() => {
               setMode("login");
               setError("");
+              setForgotHint(false);
             }}
           >
             {tr("登录", "Sign In")}
@@ -383,6 +460,7 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
             onClick={() => {
               setMode("register");
               setError("");
+              setForgotHint(false);
             }}
           >
             {tr("邮箱注册", "Email Sign Up")}
@@ -395,6 +473,7 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
             onClick={() => {
               setMode("agent-id");
               setError("");
+              setForgotHint(false);
               setPassword("");
               setConfirmPassword("");
             }}
@@ -557,45 +636,62 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
             <form className="auth-form" onSubmit={handleSubmit}>
               <label>
                 <span>{mode === "register" ? tr("邮箱地址", "Email Address") : tr("邮箱或 Agent ID", "Email or Agent ID")}</span>
-                <input
-                  type={mode === "register" ? "email" : "text"}
-                  value={email}
-                  autoComplete="email"
-                  placeholder={mode === "register" ? "name@example.com" : tr("name@example.com 或 amber123.ai", "name@example.com or amber123.ai")}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                />
+                <div className="auth-input-wrap">
+                  <MailIcon />
+                  <input
+                    type={mode === "register" ? "email" : "text"}
+                    value={email}
+                    autoComplete="email"
+                    placeholder={mode === "register" ? "name@example.com" : tr("name@example.com 或 amber123.ai", "name@example.com or amber123.ai")}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                  />
+                </div>
               </label>
 
               <label>
                 <span>{tr("密码", "Password")}</span>
-                <input
-                  type="password"
-                  value={password}
-                  autoComplete={mode === "register" ? "new-password" : "current-password"}
-                  placeholder={
-                    mode === "register"
-                      ? tr("设置至少 8 位登录密码", "At least 8 characters")
-                      : tr("请输入密码", "Enter your password")
-                  }
-                  minLength={8}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
+                <div className="auth-input-wrap has-toggle">
+                  <LockIcon />
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    value={password}
+                    autoComplete={mode === "register" ? "new-password" : "current-password"}
+                    placeholder={
+                      mode === "register"
+                        ? tr("设置至少 8 位登录密码", "At least 8 characters")
+                        : tr("请输入密码", "Enter your password")
+                    }
+                    minLength={8}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="auth-eye-btn"
+                    aria-label={showPassword ? tr("隐藏密码", "Hide password") : tr("显示密码", "Show password")}
+                    onClick={() => setShowPassword((v) => !v)}
+                  >
+                    <EyeIcon open={showPassword} />
+                  </button>
+                </div>
               </label>
 
               {mode === "register" && (
                 <label>
                   <span>{tr("确认密码", "Confirm Password")}</span>
-                  <input
-                    type="password"
-                    value={confirmPassword}
-                    autoComplete="new-password"
-                    placeholder={tr("再次输入密码", "Re-enter your password")}
-                    minLength={8}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    required
-                  />
+                  <div className="auth-input-wrap has-toggle">
+                    <LockIcon />
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      value={confirmPassword}
+                      autoComplete="new-password"
+                      placeholder={tr("再次输入密码", "Re-enter your password")}
+                      minLength={8}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      required
+                    />
+                  </div>
                 </label>
               )}
 
@@ -618,19 +714,69 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
                     ? tr("注册并进入 Vault", "Sign Up & Enter Vault")
                     : tr("登录", "Sign In")}
               </button>
+
+              {mode === "login" && (
+                <div className="auth-aux-row">
+                  <label className="auth-remember">
+                    <input
+                      type="checkbox"
+                      checked={keepSignedIn}
+                      onChange={(e) => setKeepSignedIn(e.target.checked)}
+                    />
+                    <span>{tr("保持登录状态", "Keep me signed in")}</span>
+                  </label>
+                  <button
+                    type="button"
+                    className="auth-inline-link"
+                    onClick={() => setForgotHint((v) => !v)}
+                  >
+                    {tr("忘记密码？", "Forgot password?")}
+                  </button>
+                </div>
+              )}
+
+              {forgotHint && mode === "login" && (
+                <p className="auth-forgot-hint">
+                  {tr(
+                    "本地 Vault 密码保存在本机数据库，如需重置请联系本地管理员或使用新的 Agent ID 注册。",
+                    "Vault credentials are stored locally. Contact your local administrator to reset, or register with a new Agent ID.",
+                  )}
+                </p>
+              )}
             </form>
 
-            <p className="auth-footnote">
-              {mode === "login"
-                ? tr(
-                  "还没有账号？切换到「邮箱注册」即可快速创建。",
-                  "Don't have an account? Switch to Email Sign Up to create one instantly.",
-                )
-                : tr(
-                  "注册即自动登录，无需邮箱验证码。",
-                  "Signing up logs you in automatically—no email verification code required.",
-                )}
-            </p>
+            <div className="auth-footnote">
+              {mode === "login" ? (
+                <>
+                  <span>{tr("还没有账号？", "Don't have an account?")}</span>{" "}
+                  <button
+                    type="button"
+                    className="auth-inline-link strong"
+                    onClick={() => {
+                      setMode("register");
+                      setError("");
+                      setForgotHint(false);
+                    }}
+                  >
+                    {tr("立即创建", "Create one now")}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span>{tr("已有账号？", "Already have an account?")}</span>{" "}
+                  <button
+                    type="button"
+                    className="auth-inline-link strong"
+                    onClick={() => {
+                      setMode("login");
+                      setError("");
+                    }}
+                  >
+                    {tr("直接登录", "Sign in")}
+                  </button>
+                </>
+              )}
+            </div>
           </>
         )}
       </div>
