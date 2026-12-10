@@ -2,9 +2,9 @@ import RemoteMcpGuide from './RemoteMcpGuide';
 import { useEffect, useRef, useState } from 'react';
 import type { PackKind, ProjectSpace } from './api';
 import { getAuthorizationText } from './authorizationText';
-import { checkQrPayment, createX402SimQuote, executeX402SimOrder, getUsageOrders, getWalletStatus, preparePackPayment, prepareQrPayment, settlePackPayment, type AgentPaymentIdentity, type QrPaymentOrder, type UsagePaymentOrder, type WalletStatusInfo, type X402SimQuote, type X402SimScenario } from './billingApi';
+import { checkQrPayment, getUsageOrders, getWalletStatus, preparePackPayment, prepareQrPayment, settlePackPayment, type AgentPaymentIdentity, type QrPaymentOrder, type WalletStatusInfo } from './billingApi';
 import { callGateway, createGrant, deleteGrant, gatewayStatus, getGrantAudit, getGrantCredential, listGrants, pauseGateway, revokeGrant, rotateGrant, verifyGrantToken, type AuditRow, type FixedDraft, type GatewayOperation, type GatewayStatus, type Grant, type GrantInput, type GrantPaymentReceipt } from './gatewayApi';
-import { formatOrderStatusLabel, localizeServerText, useI18n } from './i18n';
+import { useI18n } from './i18n';
 
 type EthereumProvider = {
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
@@ -79,11 +79,6 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
   const [identities, setIdentities] = useState<AgentPaymentIdentity[]>([]);
   const [showOnboardingGuide, setShowOnboardingGuide] = useState(false);
   const [guideCopiedKey, setGuideCopiedKey] = useState('');
-  const [simQuote, setSimQuote] = useState<X402SimQuote | null>(null);
-  const [simStage, setSimStage] = useState<'quote' | 'test' | null>(null);
-  const [simScenario, setSimScenario] = useState<X402SimScenario>('ok');
-  const [simOrderDetail, setSimOrderDetail] = useState<UsagePaymentOrder | null>(null);
-  const [simBusy, setSimBusy] = useState(false);
   const mcpPanelRef = useRef<HTMLElement | null>(null);
   const testRequest = useRef<AbortController | null>(null);
   const sequence = useRef(0);
@@ -460,74 +455,6 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
     window.setTimeout(() => setGuideCopiedKey(cur => (cur === key ? '' : cur)), 1500);
   }
 
-  async function startSimulateX402() {
-    if (!selected) {
-      setConnectionError(tr('请先在上方选择一条有效授权。', 'Please select an active grant above first.'));
-      return;
-    }
-    if (selected.mode === 'live_scope' && operation !== 'build_context') {
-      setOperation('build_context');
-    }
-    setSimBusy(true); setConnectionError(''); setError('');
-    try {
-      const quote = await createX402SimQuote({
-        grant_id: selected.id,
-        operation: selected.mode === 'approved_pack' ? 'read_memory_pack' : 'build_context',
-        project_id: project || selected.project_ids[0],
-        query: query.trim() || undefined,
-      });
-      setSimQuote(quote);
-      setSimScenario('ok');
-      setSimStage('quote');
-    } catch (reason) {
-      setConnectionError(message(reason));
-    } finally {
-      setSimBusy(false);
-    }
-  }
-
-  async function cancelSimulateX402() {
-    const currentQuote = simQuote;
-    setSimStage(null);
-    setSimQuote(null);
-    if (!currentQuote) return;
-    try {
-      await executeX402SimOrder({ order_id: currentQuote.order_id, scenario: 'cancel' });
-      await refresh();
-    } catch {
-      // Ignore cancellation error
-    }
-  }
-
-  async function runSimulateX402Scenario(orderId: string, scenario: X402SimScenario) {
-    setSimBusy(true); setError('');
-    const started = performance.now();
-    try {
-      const res = await executeX402SimOrder({
-        order_id: orderId,
-        scenario,
-        query: query.trim() || undefined,
-      });
-      setSimStage(null);
-      setSimQuote(null);
-      setSimOrderDetail(res.order);
-      if (res.delivered_preview) {
-        setResult({
-          status: 200,
-          ok: true,
-          elapsed: Math.round(performance.now() - started),
-          receipt: res.order.order_id,
-          data: res.delivered_preview,
-        });
-      }
-      await refresh();
-    } catch (reason) {
-      setError(message(reason));
-    } finally {
-      setSimBusy(false);
-    }
-  }
-
   const identityRows: AgentPaymentIdentity[] = (() => {
     const map = new Map(identities.map(item => [item.subject, item]));
     for (const g of grants) {
@@ -547,10 +474,10 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
   const paymentPolicyPrompt = pricePerCall === null
     ? ""
     : tr(
-        `请使用已配置的 Memo Agent Vault MCP。付款前展示服务、BSC 网络、币种、金额和收款地址，并等待我确认。单次最高 ${formatPerCallPrice(pricePerCall, priceCurrency)}，超过上限就停止。付款成功后使用原订单继续交付，避免重复扣费。`,
-        `Use the configured Memo Agent Vault MCP. Before paying, display the operation, BSC network, currency, amount, and recipient address and wait for my confirmation. Cap each call at ${formatPerCallPrice(pricePerCall, priceCurrency)}—stop if exceeded. After settlement, reuse the original order for delivery to avoid duplicate charges.`,
-      );
-  const mcpUrl = 'https://memo-vault-app-test-gpu.memolabs.net/mcp';
+      `请使用已配置的 Memo Agent Vault MCP。付款前展示服务、BSC 网络、币种、金额和收款地址，并等待我确认。单次最高 ${formatPerCallPrice(pricePerCall, priceCurrency)}，超过上限就停止。付款成功后使用原订单继续交付，避免重复扣费。`,
+      `Use the configured Memo Agent Vault MCP. Before paying, display the operation, BSC network, currency, amount, and recipient address and wait for my confirmation. Cap each call at ${formatPerCallPrice(pricePerCall, priceCurrency)}—stop if exceeded. After settlement, reuse the original order for delivery to avoid duplicate charges.`,
+    );
+  const mcpUrl = 'https://vault.memolabs.net/mcp';
   const template = configSelected && status ? (tab === 'mcp' ? JSON.stringify({ url: mcpUrl, transport: 'streamable-http', headers: { Authorization: 'Bearer <YOUR_TOKEN>' } }, null, 2) : tab === 'mcp-local' ? JSON.stringify({
     mcpServers: {
       'memo-vault': {
@@ -683,10 +610,7 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
         {['get_memory', 'get_evidence'].includes(operation) && <label>{t.memory}<input disabled={busy} value={memoryId} onChange={e => { setMemoryId(e.target.value); setResult(null); setConnectionError(''); }} /></label>}
         {operation === 'get_evidence' && <label>{t.evidence}<input disabled={busy} value={evidenceId} onChange={e => { setEvidenceId(e.target.value); setResult(null); setConnectionError(''); }} /></label>}
         <div className="actions">
-          <button className="primary-button" disabled={busy || simBusy || !selected || !token || !status || !status.gateway_online || status.paused || selected.status !== 'active' || (['search_memory', 'build_context'].includes(operation) && !query.trim()) || (['get_memory', 'get_evidence'].includes(operation) && !memoryId) || (operation === 'get_evidence' && !evidenceId)} onClick={() => void runTest()}>{t.run}</button>
-          <button type="button" className="secondary-button" disabled={busy || simBusy || !selected} onClick={() => void startSimulateX402()}>
-            {simBusy ? tr('准备中…', 'Preparing…') : tr('模拟 x402 调用', 'Simulate x402 Call')}
-          </button>
+          <button className="primary-button" disabled={busy || !selected || !token || !status || !status.gateway_online || status.paused || selected.status !== 'active' || (['search_memory', 'build_context'].includes(operation) && !query.trim()) || (['get_memory', 'get_evidence'].includes(operation) && !memoryId) || (operation === 'get_evidence' && !evidenceId)} onClick={() => void runTest()}>{t.run}</button>
         </div>
         {connectionError && <div className="connection-error" role="alert"><strong>{isCredentialError ? tr('请检查授权凭证', 'Check Grant Token') : t.connectionFailed}</strong><p>{connectionError}</p></div>}
         <p className="muted">{t.deniedHint}</p>{result && <div className={`connection-result ${result.ok ? 'is-success' : 'is-error'}`} role="status">
@@ -806,105 +730,6 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
           </ol>
           <div className="actions right">
             <button type="button" className="primary-button" onClick={() => setShowOnboardingGuide(false)}>{tr('完成', 'Done')}</button>
-          </div>
-        </section>
-      </div>
-    )}
-
-    {simStage === 'quote' && simQuote && (
-      <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !simBusy) void cancelSimulateX402(); }}>
-        <section className="panel x402-sim-dialog" role="dialog" aria-modal="true">
-          <h2>{tr('记忆服务报价', 'Memory Service Quote')}</h2>
-          <div className="ag-guide-intro">{tr('权限预检通过 · 报价不代表已支付', 'Permission pre-check passed · Quote does not charge funds yet')}</div>
-          <div className="x402-kv-grid">
-            <span>{tr('订单', 'Order')}</span><code>{simQuote.order_id}</code>
-            <span>{tr('主体', 'Subject')}</span><code>{simQuote.subject}</code>
-            <span>{tr('付款身份', 'Payer Identity')}</span><span>{tr('支付验证时自动识别', 'Detected automatically upon payment verification')}</span>
-            <span>{tr('协议', 'Protocol')}</span><span>{simQuote.protocol}</span>
-            <span>{tr('服务', 'Operation')}</span><code>{simQuote.operation}</code>
-            <span>{tr('命名空间', 'Namespace')}</span><code>{simQuote.namespace_display}</code>
-            <span>{tr('服务费', 'Service Fee')}</span><strong>{formatPerCallPrice(simQuote.amount, simQuote.currency)}{tr(' / 次', ' / call')}</strong>
-            <span>{tr('网络', 'Network')}</span><span>{simQuote.network}</span>
-          </div>
-          <p className="muted">{tr('支付后仍需复核授权；服务暂时失败可使用原订单免重复扣费重试。', 'Grant validity is re-checked after settlement; transient service errors can be retried idempotently without extra charges.')}</p>
-          <div className="actions right">
-            <button type="button" className="secondary-button" disabled={simBusy} onClick={() => void cancelSimulateX402()}>{tr('取消', 'Cancel')}</button>
-            <button type="button" className="primary-button" disabled={simBusy} onClick={() => setSimStage('test')}>{tr('模拟 Agent 支付', 'Simulate Agent Payment')}</button>
-          </div>
-        </section>
-      </div>
-    )}
-
-    {simStage === 'test' && simQuote && (
-      <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !simBusy) void cancelSimulateX402(); }}>
-        <section className="panel x402-sim-dialog" role="dialog" aria-modal="true">
-          <h2>{tr('Agent 支付结果测试', 'Test Agent Payment Outcome')}</h2>
-          <div className="ag-guide-tip">{tr('模拟外部 Agent 侧 x402 流程与服务端核验状态机（写入订单与审计记录，不扣取真实链上资金）。', 'Simulate the external Agent x402 flow and server verification state machine (writes order & audit logs without spending real on-chain funds).')}</div>
-          <div className="x402-kv-grid">
-            <span>{tr('订单', 'Order')}</span><code>{simQuote.order_id}</code>
-            <span>{tr('协议', 'Protocol')}</span><span>x402 v2 · BNB Smart Chain</span>
-            <span>{tr('服务费', 'Service Fee')}</span><strong>{formatPerCallPrice(simQuote.amount, simQuote.currency)}</strong>
-          </div>
-          <label>
-            {tr('模拟场景', 'Simulation Scenario')}
-            <select value={simScenario} disabled={simBusy} onChange={e => setSimScenario(e.target.value as X402SimScenario)}>
-              <option value="ok">{tr('已获明确授权，自动支付并交付成功（已完成）', 'Approved, paid & delivered successfully (Completed)')}</option>
-              <option value="service_retry">{tr('支付成功，服务暂时受阻（待重试）', 'Paid, transient delivery failure (Retry Pending)')}</option>
-              <option value="revoked_after_pay">{tr('支付成功，授权已撤销（待退款）', 'Paid, grant revoked before delivery (Refund Pending)')}</option>
-              <option value="identity_failed">{tr('付款身份或 Agent ID 验证未通过（支付失败 · 未扣费）', 'Payer or Agent ID verification failed (Failed · Not Charged)')}</option>
-              <option value="payment_failed">{tr('钱包余额或 x402 额度不足（支付失败 · 未扣费）', 'Insufficient balance or x402 allowance (Failed · Not Charged)')}</option>
-              <option value="cancel">{tr('用户取消支付（已取消）', 'User cancelled payment (Cancelled)')}</option>
-            </select>
-          </label>
-          <div className="actions right">
-            <button type="button" className="secondary-button" disabled={simBusy} onClick={() => void cancelSimulateX402()}>{tr('取消测试', 'Cancel Test')}</button>
-            <button type="button" className="primary-button" disabled={simBusy} onClick={() => void runSimulateX402Scenario(simQuote.order_id, simScenario)}>
-              {simBusy ? tr('运行中…', 'Running…') : tr('运行模拟', 'Run Simulation')}
-            </button>
-          </div>
-        </section>
-      </div>
-    )}
-
-    {simOrderDetail && (
-      <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !simBusy) setSimOrderDetail(null); }}>
-        <section className="panel x402-sim-dialog" role="dialog" aria-modal="true">
-          <h2>{tr('调用订单', 'Call Order')} · {simOrderDetail.order_id}</h2>
-          <div className="x402-kv-grid">
-            <span>{tr('状态', 'Status')}</span>
-            <span>
-              <span className={`billing-status-badge ${simOrderDetail.status}`}>{formatOrderStatusLabel(simOrderDetail.status, simOrderDetail.status_label, locale)}</span>
-            </span>
-            <span>Agent</span><code>{simOrderDetail.subject}</code>
-            <span>Agent ID</span><span>{simOrderDetail.agent_id_name || '—'}</span>
-            <span>{tr('付款钱包', 'Payer Wallet')}</span><code className="agent-wallet-cell">{simOrderDetail.payer_wallet || '—'}</code>
-            <span>{tr('服务', 'Operation')}</span><code>{simOrderDetail.operation}</code>
-            <span>{tr('报价服务费', 'Quoted Fee')}</span><span>{formatPerCallPrice(simOrderDetail.amount, simOrderDetail.currency)}</span>
-            <span>{tr('实际净支付', 'Net Settled')}</span><span>{formatPerCallPrice(simOrderDetail.net_amount, simOrderDetail.currency)}{simOrderDetail.is_sandbox ? tr('（模拟）', ' (Sim)') : ''}</span>
-            <span>{tr('交易 Hash', 'Tx Hash')}</span><code className="agent-wallet-cell">{simOrderDetail.tx_hash || '—'}</code>
-          </div>
-          {simOrderDetail.failure_reason && <p className="ag-guide-tip">{tr('原因说明：', 'Reason: ')}{localizeServerText(simOrderDetail.failure_reason, locale)}</p>}
-          {simOrderDetail.status === 'delivered' && (
-            <p className="muted">{tr(`已交付 ${simOrderDetail.delivered_count} 条授权记忆。历史订单不再展示正文。`, `Delivered ${simOrderDetail.delivered_count} authorized memories. Historical order logs omit memory content.`)}</p>
-          )}
-          {simOrderDetail.status === 'settled' && (
-            <div className="ag-guide-intro">{tr('已支付，无需再次付款，可直接使用原订单幂等重试交付。', 'Payment settled—no second payment needed. Retry delivery idempotently with this order.')}</div>
-          )}
-          {simOrderDetail.status === 'settled_undelivered' && (
-            <div className="ag-guide-tip">{tr('访问权限已失效，拒绝交付记忆上下文，已进入待退款处置。', 'Access grant expired or revoked; delivery refused and marked for refund handling.')}</div>
-          )}
-          <div className="actions right">
-            {simOrderDetail.status === 'settled' && (
-              <button type="button" className="primary-button" disabled={simBusy} onClick={() => void runSimulateX402Scenario(simOrderDetail.order_id, 'retry_deliver')}>
-                {simBusy ? tr('重试中…', 'Retrying…') : tr('重试交付', 'Retry Delivery')}
-              </button>
-            )}
-            {onOpenBilling && (
-              <button type="button" className="secondary-button" onClick={() => { setSimOrderDetail(null); onOpenBilling(); }}>
-                {tr('前往用量与支付查看', 'Open Usage & Billing')}
-              </button>
-            )}
-            <button type="button" className="secondary-button" onClick={() => setSimOrderDetail(null)}>{tr('关闭', 'Close')}</button>
           </div>
         </section>
       </div>

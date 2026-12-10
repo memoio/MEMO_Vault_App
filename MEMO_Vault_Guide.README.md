@@ -1,6 +1,6 @@
 # EverOS / Memo Agent Vault 项目交接与开发运维指南
 
-> **交接盘点基准**：2026-12-09，基于仓库 `main` 分支 `347aeaf`（超前上游 `origin/main` 21 个提交，累计变更 400 个文件）；当前工作区另含 5 个 Agent Chat 图片多模态附件的未提交改动。
+> **交接盘点基准**：2026-12-10，基于仓库 `main` 分支 `3607f08`（已包含 Agent Chat 前后端图片多模态上传与本地启动脚本探针修复，全部已合并推送）。
 >
 > **仓库与命名说明**：项目代码仓库为 https://github.com/memoio/MEMO_Vault_App（下文默认本地克隆目录为 `~/MEMO_Vault_App`）。前端对外名称已统一升级为 **Memo Agent Vault**（已移除旧版 “MVP” 与 “Memory Vault” 字样）；底层基于 EverOS v1.4.1，因此 Python 包名仍为 `everos`（`src/everos/`），路由与环境变量前缀仍沿用 `memo_vault` / `MEMO_VAULT_*`。
 
@@ -101,7 +101,7 @@ Ollama 模型服务（11434）        远程 MCP 服务（8767 /mcp，Streamable
 | **账号认证与多租户隔离** | 已实现 | 邮箱+密码（`scrypt`）与 `.ai` Agent ID 登录，24h `HttpOnly` Cookie + CSRF；首账户沿用 `legacy` 空间，其余账户自动隔离在 `users/<32-hex>/`（独立 SQLite、证据、EverOS 命名空间与聊天运行时）；Chrome 插件令牌 `mvp_...`。 | 设计文档中的 **SIWE 钱包签名登录**未实现；前端暂无插件 Token 管理面板；登录页“保持登录”勾选框暂未传给后端（固定 24h）。 |
 | **授权、外部网关与 MCP** | 已实现 | 动态范围（`live_scope`）与固定快照包（`approved_pack`）授权、凭据 AES-GCM 托管/轮换/撤销/审计、独立外部网关（`8766`）、本地 stdio MCP 与远程 Streamable HTTP MCP（`8767/mcp`，静态 `Bearer mv_...`）。 | 外部网关搜索为关键词子串匹配（非语义检索）；远程 MCP 不支持 OAuth 及浏览器直连 CORS；前端 `AuthorizationMcpPage.tsx` 远程 MCP 地址目前硬编码为 GPU 测试域名。 |
 | **Web3 计费与 BSC 主网双合约** | 已上线接线 | BSC 主网（Chain ID 56）已部署并通过 Sourcify 验证：`MemoVaultRegistration`（`0x79E906d171879518Dfb7dF8f2bc3Bb73844e0BCe`，`0.0001 USDT`）与 `MemoVaultPayment`（`0x8Bda7551a340AC5c8922CE82d904F71CeD5E20Ba`，`0.001 USDT/次`），共用收款地址 `0x4E68a5FBa65Ca722682e173cDD800842f06f1F72`。支持合约模式、Sandbox、BSC ERC-20 直转与 Binance B402 V2 四种结算路径，含防重复扣款与重试状态机。 | `MEMO_VAULT_ENABLE_B402=0` 默认关闭（待币安商户白名单）；真实 Binance Agentic Wallet 主网付款全链路待现场验收；设计中的 `MemoVaultAgentHub.sol` 与 Pack 市场 API 未开发；前端 `BillingPage.tsx` 免费调用剩余次数当前硬编码为 `10`。 |
-| **Agent Chat 与 Personalized RAG** | 已实现（扩展中） | 单常驻推理子进程加载 `Qwen3.5-0.8B`（CUDA 4-bit NF4 / CPU 回退）并热切换 3 个 LoRA 适配器；默认开启**项目子树级 Personalized RAG**（并行混合检索记忆 + Knowledge，经 SQLite 二次校验）；支持 TXT/MD/HTML/DOCX/PDF 附件；**当前工作区正在补全图片多模态附件**（未提交）。 | OpenHands / SWE-Agent / AgentLab 仅做**纯文本聊天桥接**（无 shell/文件/浏览器工具执行），且暂不支持图片输入；前端尚未接出后端已有的停止生成（`/cancel`）按钮与图片上传控件；与 Vault 共享进程（无 SSE 流式，采用轮询）。 |
+| **Agent Chat 与 Personalized RAG** | 已实现（持续优化） | 单常驻推理子进程加载 `Qwen3.5-0.8B`（CUDA 4-bit NF4 / CPU 回退）并热切换 3 个 LoRA 适配器；默认开启**项目子树级 Personalized RAG**（并行混合检索记忆 + Knowledge，经 SQLite 二次校验）；完整支持 TXT/MD/HTML/DOCX/PDF 文档及**图片多模态上传/粘贴与缩略图预览**。 | OpenHands / SWE-Agent / AgentLab 仅做**纯文本聊天桥接**（无 shell/文件/浏览器工具执行），且暂不支持图片输入；前端尚未接出后端已有的停止生成（`/cancel`）按钮；与 Vault 共享进程（无 SSE 流式，采用轮询）。 |
 | **Qwen3.5 三框架训练** | 实验完成 | 3 套数据清洗、审计与 LLaMA-Factory QLoRA 训练脚本完备，已在外部 GPU-5090 完成 1-epoch 全量训练（OpenHands 22.5k / SWE 25k / AgentLab 7.5k）并同步权重到本地。 | 数据仍标记 `training_ready=false`；缺少闭环基准评测；6 题静态诊断（`reports/agent-eval-20261113/测试设计.zh-CN.md`）显示 0.8B 适配器在 Web（0/2）与 CodeAct 格式遵循上尚未稳定优于基座；对话自动反哺长期记忆与个人 LoRA 尚未启动。 |
 
 ---
@@ -145,7 +145,7 @@ cd ~/MEMO_Vault_App
 ./scripts/start-memo-vault-local.sh stop
 ```
 
-> **重要排查提示**：当前 `scripts/start-memo-vault-local.sh` 第 119 行和第 157 行探测 Vault API 时访问的是 `http://127.0.0.1:8765/health`，而 `app.py` 实际对外暴露的免鉴权存活接口为 `http://127.0.0.1:8765/api/v1/auth/session`。若执行 `start` 时在 `Vault API` 等待处超时，先用下方 5.3 节验收命令确认 `8765` 是否实际已启动并查看 `.memo-vault/logs/vault-api.log`（建议后续将脚本中两处 `8765/health` 改为 `8765/api/v1/auth/session`）。
+> **排查提示**：`scripts/start-memo-vault-local.sh` 的 `start` 阶段已修复为探测 `http://127.0.0.1:8765/api/v1/auth/session`；`status` 子命令（第 157 行）目前仍探 `8765/health`，验收时请以下方 5.3 节标准命令为准（可顺手将第 157 行也改为 `/api/v1/auth/session`）。
 
 ### 5.2 本地开发机：分终端手动启动（方便看实时日志与单服务调试）
 
@@ -436,9 +436,8 @@ cd ~/MEMO_Vault_App/apps/memo-vault-ui && npm run build
 
 ### 7.3 交接时已知待收口事项（建议接手后优先处理）
 
-1. **工作区未提交代码收口**：当前本地有 5 个未提交修改文件（`agent_chat_attachments.py`、`agent_chat_context.py`、`agent_inference_worker.py`、`routes/agent_chat.py`、`test_plugin_agent_chat.py`），正在补全 Agent Chat 图片多模态能力，验证后需提交并补齐前端上传 UI 与框架模式降级提示。
-2. **修复脚本探针路径**：将 `scripts/start-memo-vault-local.sh` 中的 `http://127.0.0.1:8765/health` 改为 `http://127.0.0.1:8765/api/v1/auth/session`。
-3. **前端硬编码与未接线控件清理**：
+1. **多模态框架模式降级与脚本小项**：前后端图片多模态上传（`3607f08`）与 `start` 探针已提交推送；后续可补充非 `default` 框架模式收到图片时的降级提示，并顺手把 `scripts/start-memo-vault-local.sh` 第 157 行 `status` 检查路径同步改为 `8765/api/v1/auth/session`。
+2. **前端硬编码与未接线控件清理**：
    - `BillingPage.tsx` 硬编码的剩余免费调用次数 `10` 改为后端返回；
    - `AuthorizationMcpPage.tsx` 硬编码的远程 MCP 测试域名改为读取配置或当前域名；
    - 按需补齐 `AgentChatPage.tsx` 的停止生成按钮（调用后端 `/cancel`）及插件 Token（`mvp_...`）的 UI 管理入口。
