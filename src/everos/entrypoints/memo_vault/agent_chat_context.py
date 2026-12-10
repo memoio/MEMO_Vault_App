@@ -470,27 +470,30 @@ def summarize_attached_materials(materials: list[dict[str, Any]]) -> list[dict[s
     for item in materials:
         ref_id = str(item.get("ref_id") or "").strip()
         content = str(item.get("content") or "").strip()
-        if not ref_id or not content:
+        has_image = bool(item.get("image_data_url"))
+        if not ref_id or (not content and not has_image):
             continue
-        result.append(
-            {
-                "ref_id": ref_id,
-                "source_type": str(item.get("source_type") or "web_page"),
-                "title": str(item.get("title") or "")[:120],
-                "source_url": str(item.get("source_url") or "")[:500],
-                "role": item.get("role"),
-                "snippet": _clean_snippet(content, 240),
-            }
-        )
+        entry: dict[str, Any] = {
+            "ref_id": ref_id,
+            "source_type": str(item.get("source_type") or ("image_attachment" if has_image else "web_page")),
+            "title": str(item.get("title") or "")[:120],
+            "source_url": str(item.get("source_url") or "")[:500],
+            "role": item.get("role"),
+            "snippet": _clean_snippet(content or f"[Image: {item.get('title') or ref_id}]", 240),
+        }
+        if has_image:
+            entry["has_image"] = True
+        result.append(entry)
     return result
 
 
 def build_model_messages(
-    history: list[dict[str, str]],
+    history: list[dict[str, Any]],
     context_prompt: str,
     attached_prompt: str = "",
-) -> tuple[list[dict[str, str]], bool]:
-    """Trim older conversation turns if needed and inject attached materials + RAG context."""
+    image_data_urls: list[str] | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Trim older conversation turns if needed and inject attached materials + RAG context + images."""
     if not history:
         return [], False
     current = dict(history[-1])
@@ -518,8 +521,8 @@ def build_model_messages(
         combined_prefix = ""
 
     # Reserve room for prefix and current question within MAX_HISTORY_CHARS.
-    budget = max(300, MAX_HISTORY_CHARS - len(combined_prefix) - len(current.get("content", "")))
-    kept_prior: list[dict[str, str]] = []
+    budget = max(300, MAX_HISTORY_CHARS - len(combined_prefix) - len(str(current.get("content", ""))))
+    kept_prior: list[dict[str, Any]] = []
     used = 0
     # Walk backwards so most recent turns win.
     for msg in reversed(prior):
@@ -535,8 +538,15 @@ def build_model_messages(
         kept_prior.pop(0)
         trimmed = True
 
-    if combined_prefix:
-        current["content"] = f"{combined_prefix}\n{current['content']}"
+    final_text = f"{combined_prefix}\n{current['content']}" if combined_prefix else str(current.get("content", ""))
+    valid_images = [u for u in (image_data_urls or []) if isinstance(u, str) and u.startswith("data:image/")]
+    if valid_images:
+        current["content"] = [
+            *[{"type": "image", "url": url} for url in valid_images],
+            {"type": "text", "text": final_text},
+        ]
+    else:
+        current["content"] = final_text
     return [*kept_prior, current], trimmed
 
 

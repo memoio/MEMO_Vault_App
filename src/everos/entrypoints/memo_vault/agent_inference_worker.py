@@ -1,15 +1,98 @@
 """Private JSON-lines worker; only the parent process can access stdin/stdout."""
 
+import base64
 import contextlib
+import io
 import json
 import os
 import sys
 from pathlib import Path
 
 
+def _has_multimodal_content(messages):
+    return any(isinstance(m.get("content"), list) for m in messages)
+
+
+def _ensure_pil_available():
+    try:
+        from PIL import Image  # noqa: F401
+        return True
+    except ImportError:
+        repo_root = Path(__file__).resolve().parents[4]
+        for candidate in (repo_root / ".venv").glob("lib/python*/site-packages"):
+            if (candidate / "PIL").is_dir() and str(candidate) not in sys.path:
+                sys.path.append(str(candidate))
+        try:
+            from PIL import Image  # noqa: F401
+            return True
+        except ImportError:
+            return False
+
+
+def _load_multimodal_processor(base, tokenizer):
+    if not _ensure_pil_available():
+        return None
+    from transformers import AutoProcessor
+
+    try:
+        return AutoProcessor.from_pretrained(str(base), local_files_only=True)
+    except Exception:
+        pass
+    try:
+        from transformers.models.qwen2_vl.image_processing_pil_qwen2_vl import (
+            Qwen2VLImageProcessorPil,
+        )
+        from transformers.models.qwen3_vl.processing_qwen3_vl import Qwen3VLProcessor
+        from transformers.processing_utils import ProcessorMixin
+
+        img_proc = Qwen2VLImageProcessorPil.from_pretrained(str(base), local_files_only=True)
+        orig_check = ProcessorMixin.check_argument_for_proper_class
+        ProcessorMixin.check_argument_for_proper_class = lambda self, name, arg: None
+        try:
+            return Qwen3VLProcessor(
+                image_processor=img_proc,
+                tokenizer=tokenizer,
+                chat_template=getattr(tokenizer, "chat_template", None),
+            )
+        finally:
+            ProcessorMixin.check_argument_for_proper_class = orig_check
+    except Exception:
+        return None
+
+
+def _decode_multimodal_messages(messages):
+    """Convert data:image/...;base64,... URL blocks into PIL images for AutoProcessor."""
+    from PIL import Image
+
+    converted = []
+    for msg in messages:
+        content = msg.get("content")
+        if not isinstance(content, list):
+            converted.append(
+                {
+                    "role": msg.get("role", "user"),
+                    "content": [{"type": "text", "text": str(content or "")}],
+                }
+            )
+            continue
+        parts = []
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "image" and isinstance(part.get("url"), str):
+                url = part["url"]
+                if url.startswith("data:image/") and ";base64," in url:
+                    b64 = url.split(";base64,", 1)[1]
+                    img = Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGB")
+                    parts.append({"type": "image", "image": img})
+                    continue
+            parts.append(part)
+        converted.append({"role": msg.get("role", "user"), "content": parts})
+    return converted
+
+
 def main():
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+    _ensure_pil_available()
     import torch
     from peft import PeftModel
     from transformers import AutoModelForImageTextToText, AutoTokenizer
@@ -69,6 +152,7 @@ def main():
             str(base), dtype=torch.float32, device_map="cpu", local_files_only=True
         )
     tokenizer = AutoTokenizer.from_pretrained(str(base), local_files_only=True)
+    processor = _load_multimodal_processor(base, tokenizer)
     model = PeftModel.from_pretrained(
         model, str(root / "openhands"), adapter_name="openhands", is_trainable=False
     )
@@ -85,16 +169,31 @@ def main():
                 raise ValueError("unknown agent")
             truncated = False
             # Bound the encoded prompt, always retaining the most recent user message.
+            is_multimodal = _has_multimodal_content(history)
+            if is_multimodal and processor is None:
+                raise RuntimeError("当前推理环境未加载多模态 Processor，暂无法处理图片附件")
             while True:
-                inputs = tokenizer.apply_chat_template(
-                    history,
-                    tokenize=True,
-                    add_generation_prompt=True,
-                    return_tensors="pt",
-                    enable_thinking=False,
-                    return_dict=True,
-                )
-                if inputs["input_ids"].shape[-1] <= 2048:
+                if is_multimodal:
+                    mm_history = _decode_multimodal_messages(history)
+                    inputs = processor.apply_chat_template(
+                        mm_history,
+                        tokenize=True,
+                        add_generation_prompt=True,
+                        return_tensors="pt",
+                        enable_thinking=False,
+                        return_dict=True,
+                    )
+                else:
+                    inputs = tokenizer.apply_chat_template(
+                        history,
+                        tokenize=True,
+                        add_generation_prompt=True,
+                        return_tensors="pt",
+                        enable_thinking=False,
+                        return_dict=True,
+                    )
+                max_ctx = 4096 if is_multimodal else 2048
+                if inputs["input_ids"].shape[-1] <= max_ctx:
                     break
                 if len(history) <= 1:
                     raise ValueError("框架消息超过模型上下文预算，请缩短对话")

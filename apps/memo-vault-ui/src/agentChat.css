@@ -101,4 +101,5 @@
 .agent-attachment{cursor:pointer}.agent-attachment:hover:not(:disabled){color:#0079f2;background:#f0f6fe;border-radius:8px}
 .agent-attachment-chips{display:flex;flex-wrap:wrap;gap:6px;padding-bottom:6px;border-bottom:1px solid #edf1f6}
 .agent-attachment-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border:1px solid #cfe2fa;border-radius:8px;background:#f3f8ff;color:#1e4a82;font-size:12px}
+.agent-attachment-thumb{width:28px;height:28px;border-radius:5px;object-fit:cover;border:1px solid #b8d3f6;flex-shrink:0}
 .agent-attachment-chip button{border:0;background:transparent;color:#718096;font-size:14px;cursor:pointer;padding:0 2px}.agent-attachment-chip button:hover{color:#b42318}

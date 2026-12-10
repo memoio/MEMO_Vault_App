@@ -212,6 +212,62 @@ async def test_plugin_agent_chat_auth_materials_limit_and_cancel(tmp_path):
         )
         assert bad_res.status_code == 415
 
+        # Valid 1x1 PNG image upload & multimodal chat dispatch
+        import base64
+
+        png_1x1 = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII="
+        )
+        img_res = await client.post(
+            "/api/v1/plugin/agent-chat/attachments",
+            files={"file": ("chart.png", png_1x1, "image/png")},
+        )
+        assert img_res.status_code == 200, img_res.text
+        img_data = img_res.json()["data"]
+        assert img_data["kind"] == "image"
+        assert img_data["media_type"] == "image/png"
+        assert img_data["image_data_url"].startswith("data:image/png;base64,")
+        assert img_data["width"] == 1
+        assert img_data["height"] == 1
+
+        img_msg_res = await client.post(
+            f"/api/v1/plugin/agent-chat/sessions/{sid}/messages",
+            json={
+                "content": "What is in this chart?",
+                "model_id": "qwen",
+                "agent_id": "default",
+                "request_id": "req-img-1",
+                "use_project_context": False,
+                "attached_materials": [
+                    {
+                        "ref_id": "M1",
+                        "source_type": "image_attachment",
+                        "title": "chart.png",
+                        "source_url": "file://chart.png",
+                        "content": img_data["content"],
+                        "image_data_url": img_data["image_data_url"],
+                    }
+                ],
+            },
+        )
+        assert img_msg_res.status_code == 200, img_msg_res.text
+        for _ in range(30):
+            polled = (await client.get(f"/api/v1/plugin/agent-chat/sessions/{sid}")).json()["data"]
+            if polled["messages"][-1]["status"] == "completed":
+                break
+            await asyncio.sleep(0.05)
+        assert polled["messages"][-1]["status"] == "completed"
+        last_sent_user = received[-1][-1]
+        assert isinstance(last_sent_user["content"], list)
+        assert any(part.get("type") == "image" for part in last_sent_user["content"])
+        assert polled["messages"][-1]["context_meta"]["attached_materials"][0]["has_image"] is True
+
+        invalid_img_res = await client.post(
+            "/api/v1/plugin/agent-chat/attachments",
+            files={"file": ("fake.png", b"not-a-png", "image/png")},
+        )
+        assert invalid_img_res.status_code == 422
+
 
 @pytest.mark.asyncio
 async def test_plugin_cors_preflight_and_origin_isolation(tmp_path):

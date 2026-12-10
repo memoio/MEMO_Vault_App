@@ -51,6 +51,10 @@ type Selection = { model: string; agent: string };
 type UploadedAttachment = {
   attachment_id: string;
   filename: string;
+  kind?: 'document' | 'image';
+  width?: number | null;
+  height?: number | null;
+  image_data_url?: string;
   char_count: number;
   truncated: boolean;
   content: string;
@@ -469,13 +473,17 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
           agent_id: agent,
           request_id: crypto.randomUUID(),
           use_project_context: useProjectContext,
-          attached_materials: currentAttachments.map((att, idx) => ({
-            ref_id: `M${idx + 1}`,
-            source_type: 'file_attachment',
-            title: att.filename,
-            source_url: '',
-            content: att.content,
-          })),
+          attached_materials: currentAttachments.map((att, idx) => {
+            const isImage = att.kind === 'image' || Boolean(att.image_data_url);
+            return {
+              ref_id: `M${idx + 1}`,
+              source_type: isImage ? 'image_attachment' : 'file_attachment',
+              title: att.filename,
+              source_url: '',
+              content: att.content,
+              ...(att.image_data_url ? { image_data_url: att.image_data_url } : {}),
+            };
+          }),
         }),
       });
       setDetail(result);
@@ -831,33 +839,59 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
           <div className="agent-composer">
             {attachments.length > 0 && (
               <div className="agent-attachment-chips">
-                {attachments.map((att) => (
-                  <span key={att.attachment_id} className="agent-attachment-chip">
-                    <span>
-                      📎 {att.filename} ({tr(`${att.char_count} 字${att.truncated ? '，已截断' : ''}`, `${att.char_count} chars${att.truncated ? ', truncated' : ''}`)})
+                {attachments.map((att) => {
+                  const isImage = att.kind === 'image' || Boolean(att.image_data_url);
+                  return (
+                    <span key={att.attachment_id} className="agent-attachment-chip">
+                      {isImage && att.image_data_url && (
+                        <img
+                          className="agent-attachment-thumb"
+                          src={att.image_data_url}
+                          alt={att.filename}
+                        />
+                      )}
+                      <span>
+                        {!isImage && '📎 '}
+                        {att.filename} (
+                        {isImage
+                          ? att.width && att.height
+                            ? `${att.width}×${att.height}`
+                            : tr('图片', 'image')
+                          : tr(`${att.char_count} 字${att.truncated ? '，已截断' : ''}`, `${att.char_count} chars${att.truncated ? ', truncated' : ''}`)}
+                        )
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={tr(`移除附件 ${att.filename}`, `Remove attachment ${att.filename}`)}
+                        onClick={() =>
+                          setAttachments((prev) => prev.filter((item) => item.attachment_id !== att.attachment_id))
+                        }
+                      >
+                        ×
+                      </button>
                     </span>
-                    <button
-                      type="button"
-                      aria-label={tr(`移除附件 ${att.filename}`, `Remove attachment ${att.filename}`)}
-                      onClick={() =>
-                        setAttachments((prev) => prev.filter((item) => item.attachment_id !== att.attachment_id))
-                      }
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
+                  );
+                })}
               </div>
             )}
             <textarea
               ref={textAreaRef}
               rows={2}
               aria-label={tr('输入消息', 'Message input')}
-              placeholder={tr('输入消息…（Enter 发送，Shift + Enter 换行）', 'Type a message… (Enter to send, Shift + Enter for newline)')}
+              placeholder={tr('输入消息…（Enter 发送，Shift + Enter 换行，支持粘贴图片）', 'Type a message… (Enter to send, Shift + Enter for newline, paste image supported)')}
               value={text}
               disabled={busy}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={key}
+              onPaste={(e) => {
+                const items = Array.from(e.clipboardData?.items ?? []);
+                const imgItem = items.find((it) => it.type.startsWith('image/'));
+                const file = imgItem?.getAsFile();
+                if (file) {
+                  e.preventDefault();
+                  void handleFileSelect(file);
+                }
+              }}
             />
             <div className="agent-composer-actions">
               <ChatSelect
@@ -920,13 +954,13 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                 ref={fileInputRef}
                 type="file"
                 hidden
-                accept=".txt,.md,.markdown,.json,.csv,.tsv,.yaml,.yml,.toml,.xml,.log,.html,.htm,.docx,.pdf,.py,.ts,.tsx,.js,.jsx,.java,.go,.rs,.c,.cpp,.sql,.sh,.css"
+                accept=".png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/webp,image/gif,.txt,.md,.markdown,.json,.csv,.tsv,.yaml,.yml,.toml,.xml,.log,.html,.htm,.docx,.pdf,.py,.ts,.tsx,.js,.jsx,.java,.go,.rs,.c,.cpp,.sql,.sh,.css"
                 onChange={(e) => void handleFileSelect(e.target.files?.[0])}
               />
               <button
                 type="button"
                 className="agent-attachment"
-                title={uploadingFile ? tr('正在解析附件…', 'Parsing attachment…') : tr('上传附件（支持 txt / md / docx / html / json / csv / 代码文件）', 'Attach file (txt / md / docx / html / json / csv / code)')}
+                title={uploadingFile ? tr('正在解析附件…', 'Parsing attachment…') : tr('上传图片或文档（支持 png / jpg / webp / gif / txt / md / docx / pdf / 代码文件）', 'Attach image or file (png / jpg / webp / gif / txt / md / docx / pdf / code)')}
                 aria-label={tr('上传附件', 'Upload attachment')}
                 disabled={busy || uploadingFile}
                 onClick={() => fileInputRef.current?.click()}

@@ -116,7 +116,7 @@ do_start() {
   wait_http "EverOS API" "http://127.0.0.1:8000/health" 45
 
   start_proc "vault-api" "$REPO_ROOT" "$VENV_BIN/uvicorn" everos.entrypoints.memo_vault.app:app --host 127.0.0.1 --port 8765 --workers 1
-  wait_http "Vault API" "http://127.0.0.1:8765/health" 30
+  wait_http "Vault API" "http://127.0.0.1:8765/api/v1/auth/session" 30
 
   start_proc "vault-gateway" "$REPO_ROOT" "$VENV_BIN/everos" vault-gateway --host 127.0.0.1 --port 8766
   wait_http "Vault Gateway" "http://127.0.0.1:8766/health" 30

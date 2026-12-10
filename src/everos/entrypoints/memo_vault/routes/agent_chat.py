@@ -35,11 +35,12 @@ class RenameSession(BaseModel):
 
 class AttachedMaterial(BaseModel):
     ref_id: str = Field(min_length=1, max_length=16)
-    source_type: Literal["web_page", "agent_conversation", "file_attachment"] = "web_page"
+    source_type: Literal["web_page", "agent_conversation", "file_attachment", "image_attachment"] = "web_page"
     title: str = Field(default="", max_length=200)
     source_url: str = Field(default="", max_length=1000)
     role: str | None = Field(default=None, max_length=32)
     content: str = Field(min_length=1, max_length=4000)
+    image_data_url: str | None = Field(default=None, max_length=7_000_000)
 
 
 class NewMessage(BaseModel):
@@ -165,6 +166,27 @@ async def send(sid: str, body: NewMessage, request: Request):
     store = request.app.state.agent_chat_store
     attached_dicts = [m.model_dump() for m in body.attached_materials]
     if attached_dicts:
+        image_attachments = [
+            m for m in attached_dicts if m.get("image_data_url")
+        ]
+        if len(image_attachments) > 4:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "TOO_MANY_IMAGES",
+                    "message": "单轮提问最多支持附带 4 张图片。",
+                },
+            )
+        for img_item in image_attachments:
+            data_url = str(img_item.get("image_data_url") or "")
+            if not data_url.startswith("data:image/") or ";base64," not in data_url:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "INVALID_IMAGE",
+                        "message": "图片附件格式无效。",
+                    },
+                )
         attached_chars = sum(len(m["content"]) for m in attached_dicts)
         total_chars = attached_chars + len(body.content)
         if attached_chars > MAX_ATTACHED_MATERIAL_CHARS or total_chars > MAX_TURN_INPUT_CHARS:
@@ -298,6 +320,11 @@ async def _generate_reply(
     attached_list = attached_materials or []
     attached_prompt = render_attached_materials_prompt(attached_list)
     attached_summary = summarize_attached_materials(attached_list)
+    image_data_urls = [
+        str(m["image_data_url"])
+        for m in attached_list
+        if isinstance(m.get("image_data_url"), str) and m["image_data_url"].startswith("data:image/")
+    ]
     try:
         model_messages = history
         if use_project_context and adapter is not None and project_id:
@@ -351,7 +378,10 @@ async def _generate_reply(
                     "当前项目及子项目暂无相关参考资料，将直接回答",
                 )
             model_messages, _ = build_model_messages(
-                history, ctx.context_prompt, attached_prompt=attached_prompt
+                history,
+                ctx.context_prompt,
+                attached_prompt=attached_prompt,
+                image_data_urls=image_data_urls,
             )
         else:
             if not use_project_context:
@@ -386,9 +416,12 @@ async def _generate_reply(
                         "error_message": None,
                     },
                 )
-            if attached_prompt:
+            if attached_prompt or image_data_urls:
                 model_messages, _ = build_model_messages(
-                    history, "", attached_prompt=attached_prompt
+                    history,
+                    "",
+                    attached_prompt=attached_prompt,
+                    image_data_urls=image_data_urls,
                 )
 
         if getattr(runtime, "framework_version", None):

@@ -1,516 +1,458 @@
-# EverOS 项目结构与开发上手指南
+# EverOS / Memo Agent Vault 项目交接与开发运维指南
 
-> 盘点基准：当前工作区代码，2026-10-28；包含尚未提交的实现。本指南描述工作区现状，不代表这些改动已经合并、推送或发布。
+> **交接盘点基准**：2026-12-09，基于仓库 `main` 分支 `347aeaf`（超前上游 `origin/main` 21 个提交，累计变更 400 个文件）；当前工作区另含 5 个 Agent Chat 图片多模态附件的未提交改动。
+>
+> **仓库与命名说明**：项目代码仓库为 https://github.com/memoio/MEMO_Vault_App（下文默认本地克隆目录为 `~/MEMO_Vault_App`）。前端对外名称已统一升级为 **Memo Agent Vault**（已移除旧版 “MVP” 与 “Memory Vault” 字样）；底层基于 EverOS v1.4.1，因此 Python 包名仍为 `everos`（`src/everos/`），路由与环境变量前缀仍沿用 `memo_vault` / `MEMO_VAULT_*`。
 
-## 1. 项目是什么
+---
 
-EverOS 是本地优先的记忆框架，负责生成、保存和检索记忆。正式记忆以 Markdown 文件为准，SQLite 保存运行状态，LanceDB 保存可重建的搜索索引。
+## 1. 项目是什么与整体架构
 
-MEMO Vault 是本工作区中的本地记忆管理应用：用户导入不同平台的导出文件，审核候选记忆，管理正式记忆，并通过文件导出或授权外部应用使用选定内容。当前系统由前端、EverOS 核心 API、Vault 本地管理 API 和可选的外部网关组成：
+本项目以开源本地优先记忆引擎 **EverOS v1.4.1**（Markdown 事实源 + SQLite 状态库 + LanceDB 向量/BM25 索引）为底座，在其之上构建了完整的 **Memo Agent Vault** 全栈应用：支持多平台对话/轨迹导入与人工审核、项目级正式记忆与 Knowledge 管理、多格式导出、多租户隔离、授权与本地/远程 MCP 网关、BSC 主网（Chain ID 56）双合约与 x402 按次计费、Chrome 浏览器插件（MEMO Plugins）对接，以及内置 Personalized RAG 的本地 `Qwen3.5-0.8B` Agent Chat。
+
+标准运行拓扑如下（**外部网关 `8766` 与远程 MCP `8767` 为标准常驻组件，日常启停与部署均需一并启动**）：
 
 ```text
-浏览器 / MEMO Vault 前端（5173）
-        │ 本地所有者会话
-        ▼
-Vault 管理 API（8765） ── 原文件、UMIF、候选、授权与审计
-        │                        │ 共用 Vault 数据目录
-        ▼                        ▼
-EverOS 核心 API（8000） ◄── 外部网关（8766，需启用）
-        │                        ▲
-        ▼                        │ 外部授权凭据
-正式记忆 / Knowledge         外部 HTTP 客户端或本地 MCP 适配器
-        │
-        ▼
-Ollama 或其他已配置模型服务
+浏览器 / Memo Agent Vault 前端（本地 5173 / 服务器 Nginx 3000）
+  │  Cookie 会话 + CSRF + X-Vault-User（支持邮箱与 .ai Agent ID 登录）
+  ▼
+Vault 管理 API（8765，单 worker） ◄── Chrome 插件 MEMO Plugins（Bearer mvp_...）
+  ├── 多租户隔离数据目录（legacy + users/<32-hex>/vault.sqlite3）
+  ├── 平台导入 / UMIF 1.0 / 候选审核 / 记忆库 / 导出中心 / 授权 / 计费
+  ├── 本地 Agent Chat（Qwen3.5-0.8B 子进程 + Personalized RAG + 3 框架文本桥接）
+  ├── Node 合约签名验单桥（contracts/bridge.mjs -> BSC Chain 56 RPC）
+  │
+  ▼                                   ▲ 共用 MEMO_VAULT_DATA_DIR 与 .env 合约配置
+EverOS 核心 API（8000） ◄────── 外部网关（8766，Bearer mv_... + x402 / BSC 合约计费）
+  ├── Markdown / SQLite / LanceDB     ▲
+  ├── 内嵌本地重排（bge-reranker-base）│ HTTP 转发（MEMO_VAULT_MCP_GATEWAY_URL）
+  ▼                                   │
+Ollama 模型服务（11434）        远程 MCP 服务（8767 /mcp，Streamable HTTP）
+（qwen2.5:3b / qwen3-embedding）       └─ 或本地 stdio MCP（everos vault-mcp）
 ```
 
-管理 API 与外部网关是两个独立服务：前者负责导入、审核和授权管理；后者只开放受授权约束的读取接口。端口、启动和首次连接方式见第 7 节。
+**四个核心运行约束（接手必看）**：
+1. **单 worker 约束**：Vault 管理 API（`8765`）与远程 MCP（`8767`）必须使用 `--workers 1`。候选抽取、Knowledge 投递和 ZIP 导出使用进程内 `asyncio.Semaphore` 排队，多 worker 会导致队列冲突与 SQLite 锁竞争。
+2. **共享目录与环境变量**：`8765`（管理 API）与 `8766`（外部网关）必须使用相同的 `MEMO_VAULT_DATA_DIR`、`MEMO_VAULT_EVEROS_URL` 以及支付/合约环境变量（根目录 `.env` 或服务器 `/etc/memo-vault/runtime.env`）。
+3. **固定启动顺序**：必须按 `Ollama (11434) -> EverOS (8000) -> Vault API (8765) -> 外部网关 (8766) -> 远程 MCP (8767) -> 前端 UI (5173/Nginx)` 顺序启动；停止时按逆序执行。
+4. **回环监听原则**：内部服务全部仅监听 `127.0.0.1`，外网访问统一经由服务器 HTTPS 反向代理（Nginx）暴露 `/`、`/api/` 与 `= /mcp`。
 
-## 2. 仓库根目录
+---
 
-| 目录或文件 | 内容与用途 |
+## 2. 仓库目录与核心代码导航
+
+### 2.1 根目录结构
+
+| 目录或文件 | 用途说明 |
 |---|---|
-| `src/everos/` | Python 后端主程序，见下文的分层说明。 |
-| `apps/memo-vault-ui/` | MEMO Vault 的 React、TypeScript、Vite 前端。 |
-| `tests/` | 单元、集成和端到端测试，以及测试用的样例数据。 |
-| `docs/` | API、架构、配置、存储、运维说明，以及 MEMO Vault 需求和设计记录。 |
-| `benchmarks/` | 记忆检索等能力的评测适配器、配置、数据和指标。 |
-| `examples/` | EverOS 与 Langfuse、本地 Ollama 等环境的示例。 |
-| `use-cases/` | Claude Code 插件、演示项目和外部项目集成样例。 |
-| `scripts/` | 开发、数据处理和端到端流程辅助脚本。 |
-| `deploy/` | 部署辅助内容；目前包含 Netlify relay。 |
-| `data/` | 仓库工作区数据目录，不是 Python 源码入口。 |
-| `.github/`、`.claude/`、`.agents/` | CI、协作规范、代码规则和开发流程配置。 |
-| `pyproject.toml`、`uv.lock`、`Makefile` | Python 项目信息、锁定依赖和常用开发命令。 |
-| `README.md`、`README.zh-CN.md`、`QUICKSTART.md` | 项目简介和使用入门。 |
-| `MEMO_VAULT_MVP_DEVELOPMENT_PLAN_*.zh-CN.md` | MEMO Vault 方案与迭代计划；部分内容早于当前代码。 |
+| `src/everos/` | Python 后端源码（EverOS 核心 + MEMO Vault + MCP + UMIF + Agent 训练脚手架）。 |
+| `apps/memo-vault-ui/` | Memo Agent Vault 前端（React 19.3 + TypeScript 5.9 + Vite 8.1，8 大页面，默认英文支持中英切换）。 |
+| `contracts/` | BSC 主网双合约源码（`SignedFee.sol` / `MemoVaultPayment.sol` / `MemoVaultRegistration.sol`）、Hardhat 测试与后端 Node 验单桥 `bridge.mjs` / `verify-receipt.mjs`。 |
+| `scripts/` | 本地一键启停脚本 `start-memo-vault-local.sh`、Qwen3.5 QLoRA 训练/评测脚本、代码规范检查脚本。 |
+| `docs/` | 架构、部署运维、BSC56 合约更新、支付链路、远程 MCP、MEMO Plugins 规格与测试诊断报告。 |
+| `tests/` | 自动化测试（379 个 pytest 文件：340 单元 / 29 集成 / 10 E2E，含 Hardhat 合约流与 Playwright + MCP SDK 测试）。 |
+| `reports/` | 2026-11-13 OpenHands / SWE-Agent 训练分析与 6 题对比评测报告。 |
+| `configs/`、`examples/` | 评测配置、本地 Ollama 配置样例（`examples/local-ollama/everos.toml`、8K Modelfile）。 |
+| `artifacts/` | 打包交付物目录（如 Agent Chat LoRA 适配器归档，不直接作为运行时代码）。 |
+| `.everos-ollama/`、`.memo-vault/` | 本机运行时数据与日志目录（非源码，切换目录即切换本地数据）。 |
 
-`.venv/`、`apps/memo-vault-ui/node_modules/`、`dist/` 和缓存目录属于本地依赖、构建产物或工具缓存，不是主要业务源码。`.everos-local/`、`.everos-ollama/` 和 `.memo-vault/` 是本机配置或运行数据目录，也不是 Python 包的一部分。
+### 2.2 后端代码分层与关键入口速查
 
-## 3. 后端代码怎么分层
+后端遵循 `entrypoints -> service -> memory -> infra` 单向分层（由 `import-linter` 强校验）。排障或新增功能时优先查看下表：
 
-主要代码位于 `src/everos/`，按“入口接收请求、业务层组织流程、记忆领域处理规则、基础设施读写数据”的方向划分：
-
-| 目录 | 用通俗的话说 | 常见内容 |
-|---|---|---|
-| `entrypoints/api/` | EverOS 的 HTTP 接口入口 | FastAPI 应用、健康检查、记忆、知识库和其他 API 路由。 |
-| `entrypoints/memo_vault/` | MEMO Vault 管理 API 和外部网关 | 平台解析、UMIF 投影、导入任务、记忆库、导出、所有者会话、授权与网关路由。 |
-| `entrypoints/memo_vault_mcp/` | Vault 的 MCP 适配器 | 将被授权的网关操作提供给本地 stdio MCP 客户端。 |
-| `umif/` | 各来源共用的中间数据格式 | 记录模型、稳定 ID、包读写和导入前校验；不依赖 DeepSeek 或 Vault 数据库。 |
-| `entrypoints/cli/` | 命令行入口 | `everos` 命令及其子命令。 |
-| `entrypoints/tui/` | 终端界面入口 | 文本界面和交互演示。 |
-| `service/` | 业务流程协调层 | 把入口、记忆规则和存储能力串成“添加、检索、候选发布”等用例。 |
-| `memory/` | 记忆业务规则 | 抽取、检索、级联处理、生命周期和提示词相关逻辑。 |
-| `infra/` | 数据读写实现 | Markdown、SQLite、LanceDB、Milvus 等存储适配，以及后台任务实现。 |
-| `core/` | 多模块共用的运行底座 | 应用生命周期、上下文、中间件、日志、指标、追踪和持久化接口。 |
-| `component/` | 可替换的外部能力 | LLM、Embedding、重排、解析、分词、配置和通用工具。 |
-| `config/` | 默认配置与提示词配置 | 应用设置和 Prompt Slot 默认内容。 |
-| `templates/` | 随程序分发的模板 | 初始化配置等模板文件。 |
-
-排查一个请求时，可以从 `entrypoints` 找到路由，再沿着调用进入 `service`、`memory`，最后查看 `infra` 中的数据读写实现。MEMO Vault 自己的导入、候选、记忆库和 Memory Pack 逻辑主要在 `entrypoints/memo_vault/`，它通过 `EverOSAdapter` 与核心服务交互。
-
-### MEMO Vault 关键实现入口
-
-| 功能 | 优先阅读的文件（相对于仓库根目录） |
+| 业务域 | 关键代码文件（相对仓库根目录） |
 |---|---|
-| 导入与 UMIF | `src/everos/entrypoints/memo_vault/imports.py`、`deepseek_harness.py`、`deepseek_web.py`、`chatgpt_export.py`、`claude_export.py`、`claude_manifest.py`、`import_jobs.py`、`umif_projection.py`，以及 `src/everos/umif/`。 |
-| 候选抽取 | `src/everos/entrypoints/api/routes/memo_vault_candidates.py`、`src/everos/service/memo_vault_candidates.py` 与 `memo_vault_candidate_prompts.py`。 |
-| 人工候选与审核 | `src/everos/entrypoints/memo_vault/routes/candidates.py`、`contracts.py`、`storage.py`。 |
-| 来源片段与定位 | `src/everos/entrypoints/memo_vault/evidence.py`；候选来源接口和记忆库共用。 |
-| 正式记忆与生命周期 | `src/everos/entrypoints/memo_vault/library.py`、`adapter.py`，以及 `src/everos/service/memo_vault_lifecycle.py`。 |
-| Memory Pack 和 Knowledge 导出 | `src/everos/entrypoints/memo_vault/memory_pack.py`、`routes/exports.py`、`routes/knowledge_exports.py`、`src/everos/service/knowledge_export.py`。 |
-| 授权与外部网关 | `src/everos/entrypoints/memo_vault/auth.py`、`routes/grants.py`、`external_app.py`、`routes/external_gateway.py`、`src/everos/service/memo_vault_grants.py`、`memo_vault_gateway.py` 和 `src/everos/infra/memo_vault_gateway.py`。 |
-| MCP 与启动命令 | `src/everos/entrypoints/memo_vault_mcp/server.py`、`src/everos/entrypoints/cli/commands/vault.py`。 |
+| **管理 API 与外部网关入口** | `src/everos/entrypoints/memo_vault/app.py`（`8765`）、`external_app.py`（`8766`）、`config.py`、`storage.py` |
+| **认证、Agent ID 与多租户隔离** | `src/everos/entrypoints/memo_vault/auth.py`、`tenancy.py`（`TenantManager` 按用户物理分库/分目录） |
+| **多平台导入与 UMIF** | `src/everos/entrypoints/memo_vault/imports.py`、`chatgpt_export.py`、`claude_export.py`、`claude_manifest.py`、`deepseek_harness.py`、`deepseek_web.py`、`import_jobs.py`、`umif_projection.py`、`src/everos/umif/` |
+| **候选抽取与审核** | 核心侧：`src/everos/entrypoints/api/routes/memo_vault_candidates.py`、`src/everos/service/memo_vault_candidates.py`、`memo_vault_candidate_prompts.py`<br>Vault 侧：`src/everos/entrypoints/memo_vault/routes/candidates.py`、`evidence.py` |
+| **正式记忆库与生命周期** | `src/everos/entrypoints/memo_vault/library.py`、`adapter.py`、`routes/memories.py`、`src/everos/service/memo_vault_lifecycle.py` |
+| **Memory Pack / Knowledge / ADP 导出** | `src/everos/entrypoints/memo_vault/memory_pack.py`、`adp_export.py`、`adp_converter.py`、`atif_converter.py`、`routes/exports.py`、`routes/knowledge_exports.py`、`src/everos/service/knowledge_export.py` |
+| **Chrome 插件（MEMO Plugins）对接** | `src/everos/entrypoints/memo_vault/routes/plugin_ingest.py`（Data Vault + Agent Vault 入库）、`routes/data_vault_export.py`（Web Data HTML5/ZIP 导出） |
+| **授权管理与外部网关路由** | `src/everos/entrypoints/memo_vault/routes/grants.py`、`routes/external_gateway.py`、`gateway_runtime.py`、`src/everos/service/memo_vault_grants.py`、`memo_vault_gateway.py`、`src/everos/infra/memo_vault_gateway.py` |
+| **本地与远程 MCP 服务** | `src/everos/entrypoints/memo_vault_mcp/server.py`（stdio + 共享客户端）、`http_server.py`（`8767/mcp` Streamable HTTP）、`src/everos/entrypoints/cli/commands/vault.py` |
+| **Web3 计费、x402 与 BSC 合约** | `src/everos/entrypoints/memo_vault/routes/billing.py`、`contract_payment.py`、`binance_web3_client.py`、`qr_svg.py`、`contracts/bridge.mjs`、`contracts/verify-receipt.mjs`、`contracts/src/*.sol` |
+| **Agent Chat 与 Personalized RAG** | `src/everos/entrypoints/memo_vault/routes/agent_chat.py`、`agent_chat_service.py`、`agent_chat_context.py`（子树 RAG）、`agent_chat_attachments.py`、`agent_chat_runtime.py`、`agent_inference_worker.py`、`{openhands,swe,agentlab}_{runtime,worker}.py` |
+| **Qwen3.5 训练与评测脚本** | `src/everos/agent_training/`（含 `README.md`）、`scripts/train_{openhands,swe,agentlab}_qlora_*.sh` |
 
-上表中未单独写出完整路径的文件名，与同一格前面的文件位于同一目录。
+### 2.3 前端页面与组件速查（`apps/memo-vault-ui/src/`）
 
-### MEMO Vault 前端
+- **启动与全局外壳**：`main.tsx` -> `i18n.tsx`（默认英文 `en`，支持 `?lang=en|zh` 与界面切换）-> `OwnerSessionGate.tsx`（波浪背景登录/注册门禁：邮箱登录、邮箱注册、`.ai` Agent ID 查验/快速注册）-> `App.tsx`（8 大顶层页面导航）。
+- **核心业务页面**：
+  1. **导入（`imports`）**：`App.tsx`、`ClaudeImport.tsx`、`ChatGPTReview.tsx`、`TrackInventory.tsx`
+  2. **候选审核（`review`）**：`App.tsx`（支持 `?batch_id=&record_id=` 深链跳转、手工新增、来源高亮）
+  3. **记忆库（`library`）**：`App.tsx`、`projectTree.ts`
+  4. **导出中心（`pack`）**：Memory Pack（`App.tsx`）、Knowledge（`KnowledgeExport.tsx`）、Web Data 离线阅读器与 ZIP（`WebDataExport.tsx`、`webReaderTemplate.ts`）
+  5. **授权与 MCP（`authorization`）**：`AuthorizationMcpPage.tsx`、`RemoteMcpGuide.tsx`、`authorizationText.ts`、`gatewayApi.ts`
+  6. **ADP / ATIF 导出 Beta（`adp`）**：`AdpExport.tsx`
+  7. **Chat Agent（`agent-chat`）**：`AgentChatPage.tsx`、`ChatSelect.tsx`、`agentChat.css`
+  8. **用量与计费（`billing`）**：`BillingPage.tsx`、`billingApi.ts`
+- **认证与请求封装**：`ownerSession.ts`（`ownerFetch` 自动携带 Cookie、`X-Vault-CSRF` 与 `X-Vault-User`，401 时触发重新登录）与 `api.ts`。
 
-`apps/memo-vault-ui/` 是独立的网页前端：
+---
 
-- `src/App.tsx`：页面导航和导入、候选审核、记忆库、Memory Pack 等页面流程。
-- `src/api.ts`、`src/gatewayApi.ts`：管理 API 与网关 API 的调用函数和数据类型。
-- `src/ClaudeImport.tsx`、`src/ChatGPTReview.tsx`、`src/TrackInventory.tsx`：平台专属导入、来源内容审核与清单。
-- `src/AuthorizationMcpPage.tsx`、`src/OwnerSessionGate.tsx`：授权管理页面和本地所有者连接界面。
-- `src/KnowledgeExport.tsx`：Knowledge 原文件和 ZIP 导出。
-- `src/styles.css`：页面样式。
-- `src/main.tsx`：React 应用启动入口。
-- `vite.config.ts`：开发时把 `/api/*` 请求转发给本机 8765 端口的 Vault API。
+## 3. 当前开发进展与功能边界（截至 2026-12-09）
 
-## 4. 功能现状与使用流程
-
-以下依据当前工作区实现整理，部分文件尚未提交。代码存在表示对应流程已实现，不表示所有导出样本或客户端版本均已完成验收。
-
-| 功能 | 当前能力与边界 |
-|---|---|
-| 导入与归档 | 前端开放通用文件、DeepSeek Harness、ChatGPT、Claude 四个来源。导入前校验、预览，确认后保留原文件、UMIF 包与投影记录。归档和候选抽取是两个动作。 |
-| UMIF | 各来源转换到统一记录格式，保留来源标识、时间、内容和路由信息，并校验引用与文件；它是内部适配与归档格式，不是 LLM，也不是正式记忆。 |
-| 候选抽取 | 会话消息按 MemCell 组织后生成 Episode 和可能存在的画像候选；画像以用户消息为依据。候选抽取有中文输出约束，结果仍需核对；个别单元的画像抽取失败可以跳过，不保证每次都有画像。 |
-| 候选审核 | 可查看来源、编辑、确认或拒绝候选，也可人工新增情节或画像。人工新增带人工来源标记，不伪造原对话；只有确认后才写入 EverOS。 |
-| 来源与证据 | 原始文件保留用于追溯；来源消息、MemCell 输入片段和关键位置帮助核对候选和正式记忆。当前关键位置以词面匹配为主，不能视为对 LLM 总结真实性的证明。 |
-| 正式记忆库 | 查看、搜索、修正、撤销或删除正式记忆；关联 Vault 保存的项目范围、来源和生命周期信息。 |
-| Memory Pack | 从正式记忆按项目、类型和预算预览并导出 Markdown 或 `vault-memory/1` JSON；`deny` 不外发，`ask` 需要逐条选择并确认。导出前重新检查快照。 |
-| Knowledge 与导出中心 | 经用户批准的来源文档可投递到项目 Knowledge；导出中心支持选择已进入 Knowledge 的原文件，单个下载或打包 ZIP，可选择附带摘要及 Topic Markdown。仅归档在 Vault 的文件不会自动列入 Knowledge 导出。 |
-| ADP / ATIF 导出 Beta | 从已归档的 DeepSeek Harness 和 Claude 会话选择带有工具调用的完整轨迹，设置训练授权、检查脱敏明细并执行本地 Schema 校验，下载论文版 ADP 或 ATIF-v1.7 候选 JSONL。一个完整会话对应一条轨迹，不自动按主题拆分。 |
-| 授权与管理 | 所有者管理外部授权、凭据轮换和撤销，查看审计并暂停或开启外部访问。授权只在指定项目、类型、操作和期限内生效。 |
-| 独立网关与 MCP | 本地网关提供受授权限制的 HTTP 读取；可选的 stdio MCP 适配器将允许的工具暴露给 AI 客户端。现有 EverOS 核心 MCP 与此 Vault 授权适配器是两套入口。 |
-| 尚未开放的能力 | Cursor / Agent 专用导入和自动抓取在界面不可用。当前也没有远程 HTTP MCP/OAuth、云交付、多账号隔离或加密保险箱。 |
-
-### 三个专用解析器
-
-| 来源 | 上传什么 | 解析后如何处理 | 主要限制 |
+| 模块 | 当前状态 | 已实现能力 | 已知边界 / 未完成项 |
 |---|---|---|---|
-| DeepSeek | Harness v4 的 `session.v4.jsonl` 或仅含该文件的 ZIP；网页端账户导出 ZIP，包含 `user.json` 和 `conversations.json`。 | 自动区分两种格式并转换为 UMIF。Harness 识别消息和工具轨迹；网页导出按 REQUEST/RESPONSE 还原用户与助手消息，原 ZIP 保留。 | 思考、搜索和文件片段不作为聊天记忆抽取。网页导出未指定当前分支时，分叉后的消息归档但不参与抽取，预览给出提示；系统不猜测活跃分支。其他未知导出格式未承诺兼容。 |
-| ChatGPT | 账户导出 ZIP，包含 `conversations.json`。 | 沿 `current_node` 和 `parent` 识别当前分支；符合条件的用户/助手文本可参与抽取。其他可见分支保留但不参与抽取；能明确定位到的附件可留待审核并批准进入 Knowledge。 | `is_do_not_remember` 会阻止会话进入抽取；隐藏思考、未知类型保留在原 ZIP，不作为聊天正文抽取。当前不提供账号登录或在线下载。 |
-| Claude | 同一次导出的多个本地 ZIP 一次选齐；也可上传 Manifest，让服务下载仍可访问的链接。 | 多个 ZIP 合并为一个导入任务和 UMIF 包。会话走候选抽取；Claude 已保存的记忆作为平台摘要单独编辑审核；项目文档由用户决定是否批准进入 Knowledge。 | 本地 ZIP 可选 Manifest 核对文件名；不带 Manifest 时需要用户确认选齐。多个来源项目映射到同一目标项目需确认；过期链接可补交原文件名的 ZIP。不是自动按来源创建多个目标项目。 |
+| **多源导入与 UMIF** | 已实现 | 通用文件、DeepSeek（Web ZIP / Harness v4）、ChatGPT ZIP、Claude 多 ZIP / Manifest、Chrome 插件入库；全部经 UMIF 1.0 强校验归档。 | Claude 远端下载常受地区限制（`CLAUDE_REGION_UNAVAILABLE`），依赖用户上传本地 ZIP；`Cursor / Agent` 与 `Auto-Capture` 前端仍为禁用占位卡片；工具轨迹暂不自动抽取为 Agent Case / Skill。 |
+| **候选抽取与审核** | 已实现 | 后台单槽异步抽取，已切换**英文原生抽取提示词**（`memo_vault_candidates.py`）；支持 MemCell 证据定位、编辑、批量确认/拒绝、手工录入；确认后幂等写入 EverOS Markdown。 | 服务重启会中断运行中的抽取任务并标记 `EXTRACTION_INTERRUPTED`，需手动重试；`memo_vault_candidate_prompts.py` 仍残留未使用的旧中文常量。 |
+| **记忆库与导出中心** | 已实现 | 正式记忆检索/修正/撤回/删除；Memory Pack（MD / `vault-memory/1` JSON、`allow/ask/deny` 与防漂移校验）；Knowledge 原件与异步 ZIP；Web Data 离线 HTML5 预览与批量 ZIP；ADP / ATIF-v1.7 Beta 脱敏导出。 | ADP / ATIF 使用本地子集 Schema，不支持按主题拆会话，脱敏规则不覆盖通用 PII（姓名/手机号/邮箱/IP 等）。 |
+| **账号认证与多租户隔离** | 已实现 | 邮箱+密码（`scrypt`）与 `.ai` Agent ID 登录，24h `HttpOnly` Cookie + CSRF；首账户沿用 `legacy` 空间，其余账户自动隔离在 `users/<32-hex>/`（独立 SQLite、证据、EverOS 命名空间与聊天运行时）；Chrome 插件令牌 `mvp_...`。 | 设计文档中的 **SIWE 钱包签名登录**未实现；前端暂无插件 Token 管理面板；登录页“保持登录”勾选框暂未传给后端（固定 24h）。 |
+| **授权、外部网关与 MCP** | 已实现 | 动态范围（`live_scope`）与固定快照包（`approved_pack`）授权、凭据 AES-GCM 托管/轮换/撤销/审计、独立外部网关（`8766`）、本地 stdio MCP 与远程 Streamable HTTP MCP（`8767/mcp`，静态 `Bearer mv_...`）。 | 外部网关搜索为关键词子串匹配（非语义检索）；远程 MCP 不支持 OAuth 及浏览器直连 CORS；前端 `AuthorizationMcpPage.tsx` 远程 MCP 地址目前硬编码为 GPU 测试域名。 |
+| **Web3 计费与 BSC 主网双合约** | 已上线接线 | BSC 主网（Chain ID 56）已部署并通过 Sourcify 验证：`MemoVaultRegistration`（`0x79E906d171879518Dfb7dF8f2bc3Bb73844e0BCe`，`0.0001 USDT`）与 `MemoVaultPayment`（`0x8Bda7551a340AC5c8922CE82d904F71CeD5E20Ba`，`0.001 USDT/次`），共用收款地址 `0x4E68a5FBa65Ca722682e173cDD800842f06f1F72`。支持合约模式、Sandbox、BSC ERC-20 直转与 Binance B402 V2 四种结算路径，含防重复扣款与重试状态机。 | `MEMO_VAULT_ENABLE_B402=0` 默认关闭（待币安商户白名单）；真实 Binance Agentic Wallet 主网付款全链路待现场验收；设计中的 `MemoVaultAgentHub.sol` 与 Pack 市场 API 未开发；前端 `BillingPage.tsx` 免费调用剩余次数当前硬编码为 `10`。 |
+| **Agent Chat 与 Personalized RAG** | 已实现（扩展中） | 单常驻推理子进程加载 `Qwen3.5-0.8B`（CUDA 4-bit NF4 / CPU 回退）并热切换 3 个 LoRA 适配器；默认开启**项目子树级 Personalized RAG**（并行混合检索记忆 + Knowledge，经 SQLite 二次校验）；支持 TXT/MD/HTML/DOCX/PDF 附件；**当前工作区正在补全图片多模态附件**（未提交）。 | OpenHands / SWE-Agent / AgentLab 仅做**纯文本聊天桥接**（无 shell/文件/浏览器工具执行），且暂不支持图片输入；前端尚未接出后端已有的停止生成（`/cancel`）按钮与图片上传控件；与 Vault 共享进程（无 SSE 流式，采用轮询）。 |
+| **Qwen3.5 三框架训练** | 实验完成 | 3 套数据清洗、审计与 LLaMA-Factory QLoRA 训练脚本完备，已在外部 GPU-5090 完成 1-epoch 全量训练（OpenHands 22.5k / SWE 25k / AgentLab 7.5k）并同步权重到本地。 | 数据仍标记 `training_ready=false`；缺少闭环基准评测；6 题静态诊断（`reports/agent-eval-20261113/测试设计.zh-CN.md`）显示 0.8B 适配器在 Web（0/2）与 CodeAct 格式遵循上尚未稳定优于基座；对话自动反哺长期记忆与个人 LoRA 尚未启动。 |
 
-通用 Markdown、TXT、JSON 和受限 ZIP 走通用解析路径。没有对话角色结构的普通文本当前按用户消息处理；尚未将所有通用文件自动当作 Knowledge 文档生成 Topic。
+---
 
-候选抽取可选使用 Qwen2.5 3B 的 8,192 token 上下文预算：先使用 `examples/local-ollama/Modelfile.memo-vault-8k` 创建专用 Ollama 模型，确认 `ollama ps` 显示实际 CONTEXT 为 8192，再在 EverOS 数据根目录的 `everos.toml` 的 `[memo_vault_candidates]` 段设置 `qwen_context_tokens = 8192` 和 `qwen_model = "qwen2.5:3b-memo-8k"`。该优化默认关闭；专用模型仅用于候选抽取，不更改 Knowledge 等其他通道的模型配置。需要 Python 的 `tokenizers`、`huggingface_hub` 及本地缓存的 `Qwen/Qwen2.5-3B-Instruct` `tokenizer.json`；也可通过 EverOS 进程环境变量 `MEMO_VAULT_QWEN_TOKENIZER_PATH` 指向该文件。运行时不联网下载词表。配置值必须与 Ollama 实际运行上下文一致；不足 8192 或词表不可用时不要启用。内存和速度需在目标机器验证。
+## 4. 服务端口与 API 入口一览
 
-在项目根目录执行 `ollama create qwen2.5:3b-memo-8k -f examples/local-ollama/Modelfile.memo-vault-8k` 创建模型；首次使用此配置前应确保 EverOS 运行用户能够读取词表，并在抽取期间检查 `ollama ps`。修改 EverOS 配置后需重启 EverOS 服务。
-
-### 三个平台测试数据导入
-
-启动 Ollama、EverOS、Vault 后端和前端。管理页面默认无需输入所有者凭据；如已开启认证，则先使用所有者凭据连接。导入不需要外部网关；浏览器文件选择框读取的是浏览器所在电脑的文件。
-
-测试数据位于旧电脑 WSL 的 `/root/EverOS/docs/memo_input/`：
-
-- **DeepSeek**：在导入页面选择 DeepSeek 和目标项目，上传 `deepseek/deepseek_web_smoke_test.zip` 测试网页导出；`deepseek/dsh-session-session-be49397b-fd45-4c34-84d6-6fc724f851b3.zip` 可单独测试 Harness 导入。
-- **ChatGPT**：选择 ChatGPT 导出和目标项目，上传 `ChatGPT/c0b40102f78911d98d4d67cdb9e6e6be40a9e4ccb390c178eb0388c971f74fe3-2026-10-26-14-50-23-a6ab51ccb8a14df1920bb186c6f84f45.zip`。
-- **Claude**：选择 Claude 导出和目标项目，一次选中 `Claude/` 中同一批次的 `memories-000.zip`、`conversations-000.zip`、`projects-000.zip`、`light_metadata-000.zip`；可选对应 Manifest 核对文件名，不提供 Manifest 时按提示确认选齐。不要混合不同批次。
-
-各平台均按页面检查预览、确认归档、抽取候选，并在“候选审核”中确认后才进入正式记忆。Claude 平台摘要需单独审核；文档或附件需批准并成功投递后才进入 Knowledge。
-
-将三个测试文件夹从**旧电脑 WSL**复制到新服务器，输入新服务器 root 密码：
-
-```bash
-ssh -p 15322 root@183.240.197.189 'mkdir -p /root/workspace/MEMO_Vault_App/docs/memo_input'
-scp -P 15322 -r /root/EverOS/docs/memo_input/{deepseek,ChatGPT,Claude} \
-  root@183.240.197.189:/root/workspace/MEMO_Vault_App/docs/memo_input/
-```
-
-如果 WSL 用户无法读取 `/root/EverOS`，对 `scp` 使用 `sudo`。复制到服务器不会自动让本机浏览器的文件选择框看到这些文件；在本机浏览器上传时，仍需从本机选择文件。
-
-### 候选后台抽取
-
-候选抽取通过后台任务运行，页面定期查询状态；页面关闭不会主动取消任务。单个 Vault 进程同时运行一个候选抽取，其余批次排队；同一批次重复提交不会启动第二次。任务状态保存在 Vault 数据库中。Vault 重启会将未完成任务标为中断，需要确认 EverOS/Ollama 中旧请求已结束后手动重试；当前仅支持一个 Vault 工作进程，不支持多个进程共享同一数据目录。
-
-后台调用 EverOS 的读取超时默认 7200 秒，可用 `MEMO_VAULT_EXTRACTION_TIMEOUT_SECONDS` 配置；这不改变单次模型调用的超时，也不能保证大型任务完成。当前页面显示运行状态而非每个片段的百分比。超时或关闭网页不保证底层模型请求立即停止，重试前应检查日志和 Ollama 状态。
-
-### Knowledge 文档后台投递
-
-Claude 和 ChatGPT 项目文档投递在 Vault 后台运行，页面轮询状态；单进程内与候选抽取共用一个执行槽，其余任务排队。关闭页面不会主动取消任务。服务重启时，尚未开始的任务可重试；正在投递的任务会标记为结果未知，需要核对已有 Knowledge 文档，避免重复写入。核对暂未找到文档不证明远端任务已停止。当前只支持一个 Vault 工作进程共享数据目录。
-
-后台投递等待 EverOS 默认 7200 秒，可通过 `MEMO_VAULT_KNOWLEDGE_TIMEOUT_SECONDS` 设置。该值不改变 EverOS Knowledge 的总抽取预算 `EVEROS_KNOWLEDGE__EXTRACTION__TOTAL_TIMEOUT_SECONDS`、单次模型超时或 Ollama 的配置；长文仍可能在这些环节失败。Knowledge 创建完成后索引可能稍后可查。未知结果的核对也在后台执行。Knowledge 批量 ZIP 在后台准备，完成后下载；其等待 EverOS 超时默认为 7200 秒，可用 `MEMO_VAULT_KNOWLEDGE_EXPORT_TIMEOUT_SECONDS` 配置。已完成的临时导出在后续启动新 ZIP 导出时清理一天以前的记录和文件。
-
-### 从导入到使用的共同流程
-
-1. 在“导入”选择来源和目标项目，上传文件；系统检查文件、解析来源、转换 UMIF 并提供预览。来源清单区分对话、Agent 轨迹、Knowledge、平台声明及仅保留的原文件内容。
-2. 确认预览后归档。原文件、规范化记录及 UMIF 包保留在 Vault；Claude 任务支持查看进度、重试和恢复。抽取失败不会让已归档原文件消失。
-3. 对可参与记忆抽取的消息，Vault 调用 EverOS 候选抽取。消息按约 2,200 tokens、最多 20 条预分块，长消息按约 1,400 tokens 切片，随后检测 MemCell 边界；具体结果受模型和内容影响。工具轨迹不会自动生成 Agent Case 或 Skill。
-4. 在“候选审核”核对正文与来源，可修改、拒绝或确认；确认后才进入正式记忆库。Claude 平台摘要仍标记为平台生成摘要，不能当作用户原话。
-5. 文档与记忆分别处理：用户批准来源文档后，系统尝试投递 Knowledge；查看记忆、创建 Memory Pack 或在导出中心选择已入库文档是后续动作。
-6. 本地复制/下载 Pack，或创建外部授权让客户端通过网关读取。已经交付的内容无法从接收方撤回。
-
-原文件可用、输入片段可还原、关键位置匹配成功是不同状态。解析器升级不会自动改写旧批次或旧候选。
-
-候选抽取 API 当前允许单条消息最多 1,000,000 个字符；超过该限制的消息需要先处理。大批次和长会话会产生大量模型调用，处理时间及成功率受模型、上下文窗口和服务配置影响。
-
-### ADP 导出 Beta 和脱敏规则
-
-ADP 导出使用 Agent 轨道中的真实工具调用及结果，并读取归档来源还原上下文。DeepSeek Harness 从原始 v4 文件转换，Claude 按原始消息块顺序转换；调用 ID、来源文件哈希和调用结果等检查失败时，页面显示原因并阻止该次下载。没有真实工具调用的会话不能选作轨迹。当前不支持按主题拆分会话。
-
-使用步骤：
-
-1. 在“ADP / ATIF 导出 Beta”选择已归档的轨迹；每行代表一个完整会话，可能包含多个主题。
-2. 逐条或批量设置训练授权，默认为关闭。论文版 ADP 写入 `details.training_consent`，ATIF 写入 `extra.training_consent`；授权仅代表本人的选择，不代表已经执行训练，也不能代替轨迹中其他人的授权。
-3. 点击“预览”查看脱敏明细。明细按消息、工具参数、工具结果和元数据分组，显示 JSON 位置和替换后的上下文；同一信息可能在正文和元数据中分别出现，因此可能重复计数。完整候选 JSON 可展开查看。
-4. 选择论文版 ADP 或 ATIF-v1.7 作为预览与校验格式，再点击“Schema 校验”。分别使用本项目维护的对应格式子集 Schema，校验不判断内容是否真实、任务是否成功，也不能证明数据已完全脱敏；这些 Schema 不是官方完整验证器。
-5. 校验通过后点击对应的“下载 ADP JSONL”或“下载 ATIF JSONL”，每行是一条完整会话。论文版 ADP 根字段为 `id`、`content`、`details`；ATIF 使用 `schema_version`、`session_id`、`agent`、`steps` 和 `extra` 等字段。切换格式、来源或授权变化后需重新校验。导出只生成候选数据，不执行工具或训练。
-
-当前规则递归检查导出对象的消息、工具参数、工具结果和 `details`，包括可解析为完整 JSON 对象或数组的字符串：
-
-| 检查位置 | 当前匹配规则 | 处理 |
+| 服务 | 默认监听地址 | 路由/接口概览 |
 |---|---|---|
-| JSON 字段名 | 字段名包含 `secret`、`token`、`password`、`passwd`、`authorization`、`api_key` / `api-key` 或 `private_key` / `private-key`，不区分大小写 | 将整个字段值替换为 `[REDACTED]`。已知模型用量字段（如 `inputTokens`、`outputTokens`）为数字、布尔值或空值时不遮盖。 |
-| 普通文本 | 类似 `password=xxx`、`token: xxx`、`api_key=xxx`、`access_token=xxx`、`refresh_token=xxx`、`secret=xxx`、`authorization=xxx` 的形式 | 保留字段名和分隔符，将规则匹配到的值替换为 `[REDACTED]`。 |
+| **Ollama** | `127.0.0.1:11434` | `/api/tags`、`/api/ps`、`/v1/*`（本地聊天与 Embedding 推理） |
+| **EverOS 核心 API** | `127.0.0.1:8000` | 22 个核心操作（`/api/v2` 与 `/api/v1` 双挂载）：记忆 4、Vault 候选 3、Knowledge 11、OME 1、级联控制 1、`/health`、`/metrics` |
+| **Vault 管理 API** | `127.0.0.1:8765` | 挂载于 `/api/v1/*`，共 120+ 操作：Auth（12）、System/Projects（3）、Imports（7）、Claude Import Jobs（9）、Import Content/Knowledge Delivery（15）、Candidates（6）、Memories（6）、Memory Pack & ADP（6）、Knowledge Export（7）、Data Vault Export（5）、Grants & Gateway Control（13）、Billing & x402（9）、Plugin Ingest（7）、Agent Chat + Plugin Agent Chat（18） |
+| **外部网关** | `127.0.0.1:8766` | `GET /health` + `/api/v1/external/{capabilities, memories/search, memories/get, evidence/get, context/build, packs/{pack_id}, packs/{pack_id}/deliver}`（仅接受 `Bearer mv_...`） |
+| **远程 MCP 服务** | `127.0.0.1:8767` | `/mcp`（Streamable HTTP `GET/POST/DELETE`，静态 `Bearer mv_...`，按授权动态暴露最多 6 个工具） |
+| **前端 UI** | `127.0.0.1:5173`（本地） / `127.0.0.1:3000`（Nginx） | Vite 开发模式将 `/api/*` 代理至 `127.0.0.1:8765`；生产环境由 Nginx 托管静态构建产物并反代 `/api/` -> `8765`、`= /mcp` -> `8767` |
 
-“脱敏 0 处”只表示这些规则没有匹配到内容，不代表没有敏感信息。当前没有专门识别姓名、手机号、邮箱、身份证号、地址、客户名称、文件路径、IP 地址，或缺少上述字段名提示的密钥。普通文本规则也不能完整处理所有凭证格式，例如 `authorization: Bearer xxx` 可能只遮盖 `Bearer` 而留下后面的令牌。分享或训练前应人工检查完整内容；不要把 Schema 校验通过或零命中当成隐私安全保证。详细说明见 [ADP 导出 Beta](docs/adp-export-beta.zh-CN.md)。
+---
 
-### 授权和外部使用
+## 5. 启动、停止与重启操作指南（命令行速查）
 
-1. 启动 Vault 管理 API、EverOS 和独立网关；如已开启管理页面认证，先用所有者凭据连接前端。在“授权与管理”中开启外部访问。新 Vault 的网关初始为暂停；暂停状态会保留。
-2. 创建授权，指定主体名称、明确的项目、操作、记忆类型、用途和有效期。项目按 ID 精确匹配；默认 24 小时，可选 1–720 小时。外部凭据只显示一次，后续只能轮换或重新创建。
-3. **动态范围**允许在有效期内读取符合范围、已确认、有效且 `allow` 的当前记忆；日后新增的符合条件记忆也可进入该范围。`ask` 和 `deny` 不包含在动态授权内。
-4. **固定 Pack**先在 Memory Pack 中选择并确认内容，创建短期审批草稿，再完成授权。授权允许一次内容交付；所选记忆或策略变化时，旧授权包会失效，需要重新审核。
-5. 外部客户端通过 Bearer 凭据调用 8766 HTTP 接口，或由本地 MCP 适配器转发。可按权限搜索、获取记忆、构建上下文，或读取获批的固定 Pack。证据默认不开放，摘要读取需单独授权；外部证据接口不会返回完整原对话。
-6. 可以撤销单条授权、轮换凭据、查看审计，或暂停全部外部访问。审计记录操作和结果等元数据，不保存记忆正文或凭据。一次性交付在服务端受理后可能已消耗，即使客户端随后断线，也不要自动重试。
+无论本地开发还是服务器运维，均将 **EverOS（8000）+ Vault API（8765）+ 外部网关（8766）+ 远程 MCP（8767）+ 前端** 作为完整一套服务统一管理。
 
-外部搜索当前使用关键词子串匹配，不是语义搜索。前端的连接测试针对 HTTP 网关；还需要在具体 AI 客户端中检查 MCP 进程启动、工具发现和实际调用。详细配置及限制见 [授权、API 与 MCP 说明](docs/memo-vault-authorization.md)。
+### 5.1 本地开发机：一键启停 / 重启（推荐）
 
-## 5. API 数量与入口
+仓库根目录提供了统一管理脚本 `scripts/start-memo-vault-local.sh`，会**自动加载仓库根目录的 `.env`**（含 BSC 主网合约配置与 `MEMO_VAULT_ORDER_SIGNER_KEY`），并按顺序拉起全部 5 个进程（`everos` `8000` -> `vault-api` `8765` -> `vault-gateway` `8766` -> `vault-mcp` `8767` -> `vault-ui` `5173`），日志统一输出到 `.memo-vault/logs/`。下文默认项目目录为 `~/MEMO_Vault_App`，如克隆在其他路径请自行替换。
 
-按当前源码中显式声明的 HTTP 方法和路由统计：同一方法与路径算一个操作，不计 FastAPI 自动生成的文档端点；核心 API 的 `/api/v1` 与 `/api/v2` 是同一业务路由的两个挂载，不重复计数。数量表示声明，不等于每个操作都已完成或通过测试。
-
-| 服务 | 不同操作 | 说明 |
-|---|---:|---|
-| EverOS 核心 API（8000） | 22 | 20 个业务操作同时挂在 v1 和 v2；另有 `/health`、`/metrics`，实际为 42 个方法与路径组合。 |
-| Vault 管理 API（8765） | 61 | 含 2 个所有者会话操作及 4 个 ADP 操作。 |
-| 外部网关（8766） | 8 | 7 个授权业务操作和 1 个 `/health`，独立于管理 API。 |
-| 合计 | 91 | 三个服务的声明数合计；不把核心 v1/v2 视为两套功能。 |
-
-核心 API：记忆 4、Vault 候选 3、Knowledge 11、OME 1、级联控制 1、健康和指标 2。Knowledge 的新增操作包含原文件和 ZIP 导出。
-
-| Vault 管理 API 范围 | 数量 | 用途 |
-|---|---:|---|
-| 所有者会话 `/auth/session` | 2 | 查询会话、使用本地凭据连接。 |
-| `/system/health`、`/projects` | 3 | 健康状态及项目空间。 |
-| `/imports/*` | 6 | 预览、归档、抽取、状态和内容清单。 |
-| `/import-jobs/*` | 9 | Claude 获取任务、恢复、补交和预览。 |
-| 导入内容审核 | 9 | 查看和审核平台摘要、文档及附件，投递或核对 Knowledge。 |
-| `/candidates/*`、`/memories/*` | 12 | 候选新增、审核与来源；正式记忆查看、修正和生命周期管理。 |
-| `/packs/*`、`/adp/*` | 6 | Memory Pack 预览/导出；ADP 轨迹列表、训练授权、校验与下载。 |
-| `/knowledge-export/*` | 4 | Knowledge 文档列表、详情、原件及 ZIP。 |
-| `/grants/*`、`/gateway/*` | 10 | 授权、固定 Pack 草稿、轮换、撤销、审计和网关状态/开关。 |
-
-外部网关业务接口是 `/api/v1/external/capabilities`、`memories/search`、`memories/get`、`evidence/get`、`context/build`、`packs/{pack_id}` 和 `packs/{pack_id}/deliver`。实际请求格式见 [授权说明](docs/memo-vault-authorization.md) 或已启动网关的 `/openapi.json`；管理接口不能通过外部网关调用。
-
-## 6. 第一次阅读建议
-
-1. 从 [中文项目介绍](README.zh-CN.md)、[Quickstart](QUICKSTART.md) 和 [架构说明](docs/architecture.md) 了解 EverOS。
-2. 查平台导入流程和边界：[ChatGPT 导入](docs/chatgpt-import.md)、[Claude 导入](docs/claude-import.md)、[UMIF 规范](docs/superpowers/specs/UMIF统一中间数据格式与EverOS接入规范.md)。DeepSeek 从 `deepseek_harness.py`、`deepseek_web.py` 和第 4 节入手。
-3. 查外部调用和本地安全边界：[授权、API 与 MCP](docs/memo-vault-authorization.md)；它包含请求示例、MCP 配置、限制和撤销行为。
-4. 查 Knowledge 配置：[Knowledge 文档](docs/knowledge.md)、[Ollama Knowledge 抽取](docs/ollama-knowledge.md)、[本地重排模型](docs/local-rerank.md)。
-5. 追代码时，从第 3 节中的前端组件或路由开始，再跟到服务、适配器和存储。`tests/` 有相关测试，但测试文件存在不代表本次文档更新已运行它们。
-
-## 7. 本机启动 MEMO Vault（Ollama，五终端与可选网关）
-
-下面以 **Ubuntu / WSL2 + Bash** 为例，仓库路径为 `~/EverOS`。首次使用先完成环境准备，之后日常使用直接按后面的五终端流程启动。服务地址分别是 Ollama `11434`、EverOS `8000`、Vault 管理 API `8765`、前端 `5173`；需要外部授权访问时再启动网关 `8766`。
-
-### 首次使用：安装工具和依赖
-
-`source .venv/bin/activate` **只激活已有虚拟环境，不会创建环境或下载依赖**。新用户需要先安装工具，再安装项目依赖。
-
-| 工具/环境 | 要求与用途 |
-|---|---|
-| Git、curl | 获取代码、下载安装工具和检查 HTTP 接口。 |
-| Python | 项目要求 **3.12 及以上**；下面固定用 3.12，由 uv 安装。 |
-| uv | 根据 `pyproject.toml` 和 `uv.lock` 创建 `.venv` 并安装后端依赖。 |
-| Node.js、npm | 使用 Node.js **22.12+ 的 22 系列或 24 LTS**；当前前端依赖的引擎范围为 `^20.19.0 || >=22.12.0`，新环境可选 24 LTS。 |
-| Ollama | 运行聊天模型与 embedding 模型；模型需要另外下载，见终端 2。 |
-
-**1. 安装基础工具和 uv。** 已安装的工具可以跳过。Ubuntu / WSL2 中执行：
+启动前先确认 Ollama 已运行（见 5.2 节终端 1）：
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y git curl ca-certificates
-curl -LsSf https://astral.sh/uv/install.sh | sh
-source "$HOME/.local/bin/env"
-uv --version
+cd ~/MEMO_Vault_App
+
+# 启动全部 5 个服务（含网关 8766 与远程 MCP 8767）
+./scripts/start-memo-vault-local.sh start
+
+# 修改代码或 .env 后一键重启全部服务
+./scripts/start-memo-vault-local.sh restart
+
+# 查看全部进程存活状态
+./scripts/start-memo-vault-local.sh status
+
+# 停止全部 5 个服务
+./scripts/start-memo-vault-local.sh stop
 ```
 
-uv 安装方式见 [官方安装文档](https://docs.astral.sh/uv/getting-started/installation/)。Node.js 请按 [官方下载页](https://nodejs.org/en/download) 选择 Linux 对应的安装方式，安装后在当前终端检查：
+> **重要排查提示**：当前 `scripts/start-memo-vault-local.sh` 第 119 行和第 157 行探测 Vault API 时访问的是 `http://127.0.0.1:8765/health`，而 `app.py` 实际对外暴露的免鉴权存活接口为 `http://127.0.0.1:8765/api/v1/auth/session`。若执行 `start` 时在 `Vault API` 等待处超时，先用下方 5.3 节验收命令确认 `8765` 是否实际已启动并查看 `.memo-vault/logs/vault-api.log`（建议后续将脚本中两处 `8765/health` 改为 `8765/api/v1/auth/session`）。
+
+### 5.2 本地开发机：分终端手动启动（方便看实时日志与单服务调试）
+
+如果希望在前台直接看每个服务的实时日志，或者只需要重启其中某个进程，按下面 **6 个终端**顺序启动（每条命令可直接复制执行）：
+
+**终端 1：启动 Ollama（若系统服务已运行则跳过 `ollama serve`）**
 
 ```bash
-node --version
-npm --version
-```
+# 先检查系统级 Ollama 是否已在运行
+systemctl status ollama 2>/dev/null || curl -fsS http://127.0.0.1:11434/api/tags
 
-Node.js 版本门槛也可查 [Vite 官方说明](https://vite.dev/guide/)。在 WSL2 中应使用 Linux 侧的 Node.js/npm，并在 WSL2 终端执行本文命令。
-
-**2. 安装 Ollama。** Linux / WSL2 安装命令来自 [Ollama 官方下载页](https://ollama.com/download/linux)：
-
-```bash
-curl -fsSL https://ollama.com/install.sh | sh
-ollama --version
-```
-
-安装后是否已自动启动服务，以后面的终端 1 检查为准。本指南按 Ollama 与后端运行在同一 Linux / WSL2 环境、通过 `127.0.0.1:11434` 连接配置。
-
-**3. 准备本项目源码。** 使用包含本文所述 MEMO Vault 实现的代码副本，并放到 `~/EverOS`；当前工作区仍含未提交实现，直接克隆上游仓库不保证包含这些功能。拿到项目后先确认关键文件存在：
-
-```bash
-cd ~/EverOS
-ls pyproject.toml uv.lock
-ls src/everos/entrypoints/memo_vault/app.py
-ls apps/memo-vault-ui/package.json apps/memo-vault-ui/package-lock.json
-```
-
-**4. 创建 Python 虚拟环境并安装后端依赖。**
-
-```bash
-cd ~/EverOS
-uv python install 3.12
-uv sync --locked --python 3.12
-source .venv/bin/activate
-python --version
-python -c "import everos, fastapi, uvicorn, multipart; print('Backend dependencies OK')"
-.venv/bin/everos --help
-```
-
-`uv sync` 会创建仓库下的 `.venv/`，安装本地 EverOS 包、FastAPI、Uvicorn、上传解析、存储、模型客户端和 EverAlgo 等声明的依赖；无需逐个手动 `pip install`。`--locked` 使用仓库锁文件并检查它与依赖声明是否一致，失败时先确认拿到的 `pyproject.toml` 与 `uv.lock` 属于同一版本。
-
-**5. 安装前端依赖。**
-
-```bash
-cd ~/EverOS/apps/memo-vault-ui
-npm ci
-cd ~/EverOS
-```
-
-`npm ci` 根据 `package-lock.json` 安装 React、TypeScript、Vite 等依赖到 `node_modules/`。Python 的 `.venv` 不包含这些前端依赖，也不包含 Ollama 程序或模型。首次准备需要联网下载这些工具、依赖和模型。
-
-### 首次使用：准备配置文件
-
-项目已提供依赖清单和 Ollama 配置样例，无需从另一台机器复制 `.venv/` 或另写一份 `requirements.txt`。各类文件的用途如下：
-
-| 文件 | 用途 |
-|---|---|
-| `pyproject.toml`、`uv.lock` | 后端依赖声明及锁定版本，交给 `uv sync` 安装。 |
-| `apps/memo-vault-ui/package.json`、`package-lock.json` | 前端依赖声明及锁定版本，交给 `npm ci` 安装。 |
-| `examples/local-ollama/everos.toml` | 可复用的 Ollama 模型配置样例，首次复制到独立 memory root。 |
-| `.everos-ollama/everos.toml`、`ome.toml` | EverOS 的本机运行配置，由初始化命令生成；前者再换成本地 Ollama 样例。 |
-| `examples/local-ollama/memo-vault.env.example` | Vault 环境变量样例，可复制并在启动 Vault 的终端显式加载。 |
-
-**1. 初始化 EverOS 的独立运行目录。以下仅在首次创建 `.everos-ollama` 时执行：**
-
-```bash
-cd ~/EverOS
-.venv/bin/everos init --root .everos-ollama
-cp examples/local-ollama/everos.toml .everos-ollama/everos.toml
-```
-
-已有配置的用户直接检查文件，保留自己的配置，不要重复执行上面的复制命令。样例配置的关键值为：
-
-| 配置项 | 本地值 |
-|---|---|
-| `llm.model` | `qwen2.5:3b` |
-| `embedding.model` | `qwen3-embedding:0.6b` |
-| 两者的 `base_url` | `http://127.0.0.1:11434/v1` |
-| 两者的 `api_key` | `ollama`，仅为非空占位值，无需购买或填写真实 Key。 |
-| `memorize.mode` | `chat` |
-
-完整参数见 [Ollama 配置样例](examples/local-ollama/everos.toml)。模型名称必须与终端 2 下载的名称一致。
-
-**2. 可选：把 Vault 环境变量保存为本机配置文件。** 首次创建：
-
-```bash
-cd ~/EverOS
-mkdir -p .memo-vault
-cp examples/local-ollama/memo-vault.env.example .memo-vault/runtime.env
-```
-
-之后可编辑 `.memo-vault/runtime.env`。文件内容如下，其中 `$PWD` 在加载时展开，因此要先进入仓库根目录：
-
-```bash
-export MEMO_VAULT_DATA_DIR="$PWD/.memo-vault"
-export MEMO_VAULT_EVEROS_URL="http://127.0.0.1:8000"
-export MEMO_VAULT_EVEROS_TIMEOUT_SECONDS=600
-```
-
-Vault 当前直接读取进程环境变量，**不会自动加载这个文件**。终端 4 可以保留后面的 `export` 方式，也可以替换为：
-
-```bash
-cd ~/EverOS
-source .venv/bin/activate
-source .memo-vault/runtime.env
-uvicorn everos.entrypoints.memo_vault.app:app --host 127.0.0.1 --port 8765
-```
-
-两种方式选择一种即可。`.memo-vault` 的 SQLite 数据库、证据目录和本地身份由 Vault 首次启动自动初始化；不需要额外安装数据库服务器。以后在新终端仍需激活环境并设置或加载变量，但不需要每次重装依赖。切换数据目录会切换所使用的 Vault 数据和身份，应固定使用同一目录。
-
-完成以上准备后，按下面五个终端启动；Ollama 的进程参数仍在终端 1 设置，模型仍在终端 2 下载。
-
-### 终端 1：启动 Ollama
-
-若 Ollama 已由系统服务启动，先检查：
-
-```bash
-systemctl status ollama
-```
-
-如果服务正在运行，不要再运行第二个 `ollama serve`。如果 WSL 没有 systemd 服务，就在此终端启动：
-
-```bash
+# 若未运行，在当前终端手动启动：
 export OLLAMA_MAX_LOADED_MODELS=1
 export OLLAMA_NUM_PARALLEL=1
 export OLLAMA_CONTEXT_LENGTH=8192
 ollama serve
 ```
 
-这些环境变量作用于此终端启动的 Ollama 进程；不会修改已经运行的系统服务配置。
-
-### 终端 2：下载并检查模型
+**终端 2：启动 EverOS 核心 API（8000）**
 
 ```bash
-cd ~/EverOS
-ollama pull qwen2.5:3b
-ollama pull qwen3-embedding:0.6b
-ollama list
-curl http://127.0.0.1:11434/api/tags
+cd ~/MEMO_Vault_App
+.venv/bin/everos server start --root .everos-ollama --host 127.0.0.1 --port 8000
 ```
 
-### 终端 3：启动 EverOS API
+**终端 3：启动 Vault 管理 API（8765，单 worker）**
 
 ```bash
-cd ~/EverOS
-.venv/bin/everos server start --root .everos-ollama
-```
-
-另开终端检查：
-
-```bash
-curl http://127.0.0.1:8000/health
-```
-
-### 终端 4：启动 MEMO Vault 后端
-
-```bash
-cd ~/EverOS
-source .venv/bin/activate
+cd ~/MEMO_Vault_App
+set -a; [ -f .env ] && source .env; set +a
 export MEMO_VAULT_DATA_DIR="$PWD/.memo-vault"
 export MEMO_VAULT_EVEROS_URL="http://127.0.0.1:8000"
-uvicorn everos.entrypoints.memo_vault.app:app --host 127.0.0.1 --port 8765
+.venv/bin/uvicorn everos.entrypoints.memo_vault.app:app --host 127.0.0.1 --port 8765 --workers 1
 ```
 
-Vault 首次启动会在数据目录生成仅供本机所有者使用的 `owner-bootstrap.token`。默认免 token 时，健康接口可直接访问；开启认证后，可在另一个本地终端使用凭据检查：
+**终端 4：启动外部网关（8766，与管理 API 共用同一数据目录和 `.env`）**
 
 ```bash
-cd ~/EverOS
-read -r VAULT_OWNER_TOKEN < .memo-vault/owner-bootstrap.token
-curl -H "Authorization: Bearer $VAULT_OWNER_TOKEN" http://127.0.0.1:8765/api/v1/system/health
-unset VAULT_OWNER_TOKEN
+cd ~/MEMO_Vault_App
+set -a; [ -f .env ] && source .env; set +a
+export MEMO_VAULT_DATA_DIR="$PWD/.memo-vault"
+export MEMO_VAULT_EVEROS_URL="http://127.0.0.1:8000"
+.venv/bin/everos vault-gateway --host 127.0.0.1 --port 8766
 ```
 
-响应中的 `data.everos_base_url` 应为 `http://127.0.0.1:8000`，`data.everos_status` 应为 `online`，`data.data_dir` 应指向本仓库的 `.memo-vault`。管理页面默认免 token；只有显式开启认证后，未认证请求返回 401 才是预期行为。不要公开所有者凭据。
-
-### 终端 5：启动前端
+**终端 5：启动远程 MCP 服务（8767，依赖 8766 网关）**
 
 ```bash
-cd ~/EverOS/apps/memo-vault-ui
+cd ~/MEMO_Vault_App
+set -a; [ -f .env ] && source .env; set +a
+export MEMO_VAULT_MCP_GATEWAY_URL="http://127.0.0.1:8766"
+.venv/bin/uvicorn everos.entrypoints.memo_vault_mcp.http_server:app --host 127.0.0.1 --port 8767 --workers 1 --no-access-log
+```
+
+**终端 6：启动前端开发服务（5173）**
+
+```bash
+cd ~/MEMO_Vault_App/apps/memo-vault-ui
 npm run dev
 ```
 
-打开 `http://127.0.0.1:5173`，默认无需输入 token。要启用所有者 token 登录，在启动 Vault 管理 API 的环境中设置 `MEMO_VAULT_PUBLIC_DEMO=0` 并重启；恢复免 token 可移除该变量或设为 `1` 后重启。部署网址还需配置在 `MEMO_VAULT_UI_ORIGINS` 中。免 token 时任何能访问管理网址的人都可操作 Vault，应通过可信内网、VPN 或反向代理限制访问。
+#### 本地精准重启对照表（改了什么就重启什么）
 
-开启认证后，本机 Vite 开发模式会尝试读取 Vault 数据目录的 `owner-bootstrap.token` 并自动填入，点击连接即可；如果自动填充失败，可手动读取并粘贴。若 Vault 使用其他数据目录，启动前端时应设置相同的 `MEMO_VAULT_DATA_DIR`。生产构建不提供自动填充。
+| 修改范围 | 需要重启的服务 |
+|---|---|
+| 修改 `src/everos/entrypoints/memo_vault/` 后端代码 | 重启 **Vault API (`8765`)** + **外部网关 (`8766`)**（涉及网关/计费/多租户时必须同启） |
+| 修改 `src/everos/entrypoints/memo_vault_mcp/` 代码 | 重启 **远程 MCP (`8767`)** |
+| 修改 `src/everos/{service,memory,infra,component,entrypoints/api}/` 或 `.everos-ollama/everos.toml` | 重启 **EverOS (`8000`)** -> 再重启 **Vault API (`8765`)** 与 **外部网关 (`8766`)** |
+| 修改根目录 `.env`（支付模式、合约地址、私钥、超时、CORS 来源等） | 同时重启 **Vault API (`8765`)** + **外部网关 (`8766`)** + **远程 MCP (`8767`)** |
+| 修改 `apps/memo-vault-ui/` 前端代码 | 本地 `npm run dev` 自动热更新；服务器环境需重新 `npm run build` |
+| 修改 `contracts/` 合约或 `bridge.mjs` | 在 `contracts/` 重新 `npm ci` 后重启 `8765` 与 `8766` |
 
-这是所有者凭据，与后续签发给外部应用的凭据不同。开发模式下能访问本机开发服务器的客户端可能取得该凭据，应仅供可信的本机测试使用。成功连接后浏览器使用约 8 小时的会话，管理 API 重启后需要重新连接。凭据不要提交到仓库或发给其他人。
+### 5.3 全链路健康验收命令（本地与服务器通用）
 
-可在只有自己能看到的终端读取凭据：
-
-```bash
-cd ~/EverOS
-cat .memo-vault/owner-bootstrap.token
-```
-
-Vite 将 `/api/*` 转发给 `http://127.0.0.1:8765`；抽取请求由 Vault 再调用 EverOS，浏览器不直接调用 Ollama。改变前端端口时，检查 `MEMO_VAULT_UI_ORIGINS` 是否包含实际浏览器源。
-
-### 可选：终端 6，启动外部网关
-
-只有需要授权外部 HTTP 或 MCP 客户端时才需要运行。网关与 Vault 管理 API 必须使用同一个 `MEMO_VAULT_DATA_DIR`，并指向相同的 EverOS 服务：
+启动或重启完成后，执行以下一组命令确认所有端口全部就绪：
 
 ```bash
-cd ~/EverOS
-source .venv/bin/activate
-export MEMO_VAULT_DATA_DIR="$PWD/.memo-vault"
-export MEMO_VAULT_EVEROS_URL="http://127.0.0.1:8000"
-everos vault-gateway
+# 1. Ollama 模型列表（预期 200，包含 qwen2.5:3b 与 qwen3-embedding:0.6b）
+curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:11434/api/tags | head -c 200 && echo ""
+
+# 2. EverOS 核心 API（预期 200）
+curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8000/health && echo ""
+
+# 3. Vault 管理 API 会话检查（预期 200）
+curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8765/api/v1/auth/session && echo ""
+
+# 4. 外部网关健康检查（预期 {"status":"ok"}）
+curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8766/health && echo ""
+
+# 5. 远程 MCP 存活检查（预期返回 HTTP 401，说明鉴权拦截正常生效）
+curl --noproxy '*' -sS -o /dev/null -w 'MCP HTTP %{http_code}\n' http://127.0.0.1:8767/mcp
+
+# 6. 前端页面检查（本地 5173，服务器静态 Nginx 为 3000）
+curl --noproxy '*' -sS -o /dev/null -w 'UI HTTP %{http_code}\n' http://127.0.0.1:5173
 ```
 
-网关默认监听 `127.0.0.1:8766`，新 Vault 默认暂停。先在前端“授权与管理”启用外部访问并创建授权，再用对应的外部凭据访问。`curl http://127.0.0.1:8766/health` 可检查网关进程；它只说明网关 HTTP 进程可达，不代表外部授权已启用或 EverOS 正常。不要将本地管理端口暴露到公网。
+### 5.4 GPU / 测试服务器（systemd 托管）：拉代码、构建与标准重启
 
-如需 stdio MCP，在运行适配器的同一 Python 环境安装可选依赖：
+GPU 测试服务器（参考账号 `memo-vault`、代码目录 `/srv/memo-vault/app`、环境文件 `/etc/memo-vault/runtime.env`）由 `systemd` 托管 4 个业务服务：`memo-everos`、`memo-vault`、`memo-gateway`、`memo-mcp`。**不要在已启用 systemd 的服务器上再运行 `start-memo-vault-local.sh`，也不要擅自重启共享的宿主机 Ollama。**
+
+**1）常规更新代码并构建依赖（切到服务运行用户执行）：**
 
 ```bash
-cd ~/EverOS
-source .venv/bin/activate
-pip install -e '.[mcp]'
+sudo -iu memo-vault
+cd /srv/memo-vault/app
+
+git pull --ff-only origin main
+git rev-parse --short HEAD
+
+# 同步 Python 依赖（包含本地重排与 MCP）
+uv sync --locked --python 3.12 --extra local-rerank --extra mcp
+
+# 安装/同步合约 Node 验单桥依赖（ethers，首次更新必做）
+cd /srv/memo-vault/app/contracts
+npm ci
+
+# 重新构建前端静态产物
+cd /srv/memo-vault/app/apps/memo-vault-ui
+npm ci
+npm run build
+exit
 ```
 
-然后在“授权与管理”复制 MCP 配置模板，按 [授权说明](docs/memo-vault-authorization.md) 配置具体客户端；网关需要保持运行。该适配器使用外部授权凭据，不使用所有者凭据。
+> 若在旧版 CPU 测试服（静态文件部署在 `/var/www/memo-vault/`），构建后还需同步 `dist/` 到 `/var/www/memo-vault/`；GPU 测试服 Nginx 直接指向 `/srv/memo-vault/app/apps/memo-vault-ui/dist`。
 
-### 抽取失败时按链路检查
+**2）按依赖顺序重启全部后端服务（管理员执行）：**
 
-- Ollama：`ollama list` 和 `/api/tags` 是否包含上述两个模型；EverOS 的 `.everos-ollama/everos.toml` 是否指向同一 Ollama 地址。
-- EverOS：`/health` 是否可达，终端 3 是否有模型连接、超时或结构化输出错误。
-- Vault：使用上面的所有者认证检查 `/api/v1/system/health`；确认 EverOS 地址和 `online`，再查看终端 4 中对应批次的错误。
-- 前端：确认 Vault 可连接；若已启用认证，检查所有者凭据。确认导入是否已归档。对失败批次使用“重试抽取”；抽取失败不会删除已归档原文件。
-- Claude：下载链接不可访问时可按原文件名补交 ZIP 并重试；若投递 Knowledge 报重排未配置，检查 EverOS 的 embedding 与 rerank 配置，参考 [本地重排模型](docs/local-rerank.md)。投递结果不确定时先核对，不要盲目重复提交。
-- 外部访问：检查 8766 进程、网关是否已启用、授权是否过期/撤销，以及项目和操作是否在授权范围内。MCP 还要检查客户端实际启动的 Python 环境和可选依赖。
+```bash
+# 如修改了 systemd unit 文件，先执行：
+# sudo systemctl daemon-reload
 
-## 8. 常用词语
+# 第 1 步：重启 EverOS 核心并等待健康检查通过
+sudo systemctl restart memo-everos
+curl --noproxy '*' --retry 15 --retry-connrefused --retry-delay 2 --max-time 5 --fail http://127.0.0.1:8000/health
 
-- **候选记忆**：系统从导入对话中提取的草稿，需要用户审核；审核前不等于正式记忆。
-- **MemCell**：从参与抽取的消息中划出的记忆单元；来源片段可记录实际输入的消息顺序和字符范围。
-- **UMIF**：各来源转换后的统一中间数据格式，用于校验、归档和向 Vault 投影；不是正式记忆本身。
-- **画像与偏好标识**：当前 UI 将 `kind=preference` 显示为“画像”，新数据写入 EverOS 的类型为 `profile`；阅读旧设计时要核对这一差异。
-- **正式记忆**：已确认并写入 EverOS 的记忆内容，当前以 Markdown 记录作为权威来源。
-- **证据**：指向原始导入文件或对话消息的信息，用于回看记忆从何而来。
-- **项目空间**：MEMO Vault 中的范围边界；查询和导出时先选定项目，避免把不同项目的记忆混在一起。
-- **Memory Pack**：把用户选定且符合外发策略的正式记忆整理成可复制、下载或授权交付的内容包。
-- **Knowledge**：EverOS 保存和检索项目文档的知识库；来源文件需经批准并成功投递，才会出现在 Knowledge 导出中心。
-- **所有者凭据**：本地管理界面的连接凭据，保存在 Vault 数据目录，不是给外部应用使用的令牌。
-- **外部授权与网关**：所有者为客户端设定的访问范围、期限与操作，以及负责逐次检查权限的独立服务。
+# 第 2 步：依次重启 Vault 管理 API、外部网关与远程 MCP
+sudo systemctl restart memo-vault
+sudo systemctl restart memo-gateway
+sudo systemctl restart memo-mcp
 
+# 第 3 步：如修改了 Nginx 配置，检查并重载
+# sudo nginx -t && sudo systemctl reload nginx
+
+# 第 4 步：检查全部服务状态
+systemctl status memo-everos memo-vault memo-gateway memo-mcp --no-pager
+```
+
+**3）完整停止与按序冷启动（维护窗口停机时使用）：**
+
+```bash
+# 逆序停止全部服务
+sudo systemctl stop memo-mcp memo-gateway memo-vault memo-everos
+
+# 正序启动全部服务
+sudo systemctl start memo-everos
+curl --noproxy '*' --retry 15 --retry-connrefused --retry-delay 2 --max-time 5 --fail http://127.0.0.1:8000/health
+sudo systemctl start memo-vault
+sudo systemctl start memo-gateway
+sudo systemctl start memo-mcp
+```
+
+**4）服务器实时日志排查命令：**
+
+```bash
+journalctl -u memo-everos -n 100 --no-pager
+journalctl -u memo-vault -n 100 --no-pager
+journalctl -u memo-gateway -n 100 --no-pager
+journalctl -u memo-mcp -n 100 --no-pager
+```
+
+---
+
+## 6. 首次环境搭建与关键配置（新机器从零上手）
+
+### 6.1 依赖工具版本要求
+
+| 工具 | 最低要求 | 用途 |
+|---|---|---|
+| Python + `uv` | Python `3.12+` | 管理 `.venv` 与 `pyproject.toml` / `uv.lock` 依赖 |
+| Node.js + `npm` | Node `22.12+` 或 `24 LTS` | 构建前端（`apps/memo-vault-ui`）与运行合约验单桥（`contracts/bridge.mjs`） |
+| Ollama | 稳定版 | 运行 `qwen2.5:3b` 与 `qwen3-embedding:0.6b` |
+| `poppler-utils`（`pdftotext`） | 可选但建议安装 | Agent Chat 解析用户上传的 PDF 附件 |
+
+### 6.2 克隆仓库与首次安装
+
+新开发机直接从项目主仓库拉取代码（默认目录名为 `MEMO_Vault_App`），再依次安装 Python 后端、合约验单桥与前端依赖：
+
+```bash
+# 1. 拉取项目代码
+cd ~
+git clone https://github.com/memoio/MEMO_Vault_App.git
+cd ~/MEMO_Vault_App
+
+# 2. 创建 Python 3.12 虚拟环境并安装完整后端依赖（含本地重排与 MCP）
+uv python install 3.12
+uv sync --locked --python 3.12 --extra local-rerank --extra mcp
+
+# 3. 安装合约桥 Node 依赖（ethers，未安装会导致合约报价/验单报错）
+cd ~/MEMO_Vault_App/contracts && npm ci
+
+# 4. 安装前端依赖
+cd ~/MEMO_Vault_App/apps/memo-vault-ui && npm ci
+```
+
+### 6.3 首次初始化配置与模型拉取
+
+```bash
+# 1. 拉取本地 Ollama 模型
+ollama pull qwen2.5:3b
+ollama pull qwen3-embedding:0.6b
+
+# 2. 仅首次创建 .everos-ollama 时初始化（已有目录切勿覆盖）
+cd ~/MEMO_Vault_App
+.venv/bin/everos init --root .everos-ollama
+cp examples/local-ollama/everos.toml .everos-ollama/everos.toml
+
+# 3. 准备根目录 .env（可选：如需启用 BSC 主网双合约计费，先复制模板再补充私钥）
+cp contracts/vault-bsc56.env.example .env
+chmod 600 .env
+```
+
+> 完成上述步骤后，直接回到第 5 节执行 `./scripts/start-memo-vault-local.sh start` 即可一键启动全部 5 个本地服务（含网关 `8766` 与远程 MCP `8767`）。
+
+### 6.4 关键环境变量说明（`.env` / `/etc/memo-vault/runtime.env`）
+
+生产与联调主要配置项汇总（完整 BSC 主网模板见 [contracts/vault-bsc56.env.example](contracts/vault-bsc56.env.example) 与 [BSC 主网双合约配置说明](docs/memo-vault-gpu-bsc56-contract-update.zh-CN.md)）：
+
+- **基础运行**：`MEMO_VAULT_DATA_DIR`、`MEMO_VAULT_EVEROS_URL=http://127.0.0.1:8000`、`MEMO_VAULT_MCP_GATEWAY_URL=http://127.0.0.1:8766`、`MEMO_VAULT_UI_ORIGINS`、`MEMO_VAULT_MCP_ALLOWED_HOSTS`、`MEMO_VAULT_PUBLIC_DEMO=0`。
+- **大任务超时（长文档 Knowledge / 批量抽取必配）**：
+  - Vault 侧：`MEMO_VAULT_EXTRACTION_TIMEOUT_SECONDS=7200`、`MEMO_VAULT_KNOWLEDGE_TIMEOUT_SECONDS=7800`、`MEMO_VAULT_KNOWLEDGE_EXPORT_TIMEOUT_SECONDS=7200`。
+  - EverOS 侧（`.everos-ollama/everos.toml`）：`[llm].timeout_seconds = 600.0`、`[knowledge.extraction].total_timeout_seconds = 7200.0`。
+- **BSC 主网双合约计费（Chain ID 56）**：
+  - `MEMO_VAULT_PAYMENT_MODE=contract`、`MEMO_VAULT_CONTRACT_CHAIN_ID=56`、`MEMO_VAULT_CONTRACT_RPC_URL=https://bsc-dataseed.bnbchain.org`、`MEMO_VAULT_PAYMENT_CONTRACT=0x8Bda7551a340AC5c8922CE82d904F71CeD5E20Ba`、`MEMO_VAULT_REGISTRATION_CONTRACT=0x79E906d171879518Dfb7dF8f2bc3Bb73844e0BCe`、`MEMO_VAULT_PAYEE_ADDRESS=0x4E68a5FBa65Ca722682e173cDD800842f06f1F72`、`MEMO_VAULT_CONTRACT_CONFIRMATIONS=3`、`MEMO_VAULT_REQUIRE_MCP_DELIVERY_PAYMENT=1`、`MEMO_VAULT_PAID_MCP_OPERATIONS=build_context,read_memory_pack`。
+  - **机密项**：`MEMO_VAULT_ORDER_SIGNER_KEY`（对应签名人地址 `0x4Eb8e86126A63C095AdBc77c2E26b667777275bB`）**严禁提交到 Git 或打印到日志**，需通过私密渠道单独交接并写入权限为 `600` 的 `.env` / `/etc/memo-vault/runtime.env`。
+- **本地 Agent Chat 推理（按需）**：默认读取 `.memo-vault/model-weights-20261113/` 与 `.memo-vault/agent-training/envs/qwen35-inference-py312/bin/python`，GPU 服务器通过 `MEMO_AGENT_*` 环境变量覆盖路径，详见 [Agent Chat GPU 部署指南](docs/memo-vault-agent-chat-gpu-deployment.zh-CN.md)。
+
+### 6.5 本地样例导入数据与快速验证
+
+测试样本位于 `docs/memo_input/`：
+- **DeepSeek**：`docs/memo_input/deepseek/deepseek_web_smoke_test.zip`（网页导出）、`dsh-session-*.zip`（Harness v4）。
+- **ChatGPT**：`docs/memo_input/ChatGPT/*.zip`。
+- **Claude**：`docs/memo_input/Claude/` 同批次的 `memories-000.zip`、`conversations-000.zip`、`projects-000.zip`、`light_metadata-000.zip`（一次多选上传）。
+
+导入与确认后，在前端 **Auth & MCP** 页面打开外部访问开关（新 Vault 网关初始处于暂停态，开关状态会持久化）并创建授权，即可通过 `8766` 或 `8767/mcp` 验证外部读取与计费。
+
+---
+
+## 7. 交接必读：文档索引、测试命令与待收口事项
+
+### 7.1 `docs/` 核心必读索引（按优先级）
+
+| 主题 | 优先阅读文档 | 备注 |
+|---|---|---|
+| **EverOS 核心架构** | [docs/architecture.md](docs/architecture.md)、[README.zh-CN.md](README.zh-CN.md) | 理解 Markdown / SQLite / LanceDB 三件套与 DDD 分层 |
+| **数据格式与导入** | [UMIF 接入规范](docs/superpowers/specs/UMIF统一中间数据格式与EverOS接入规范.md)、[ChatGPT 导入](docs/chatgpt-import.md)、[Claude 导入](docs/claude-import.md)、[ADP 导出 Beta](docs/adp-export-beta.zh-CN.md) | 理解解析、投影与脱敏边界 |
+| **认证、多租户与 MCP** | [用户数据隔离说明](docs/memo-vault-user-isolation.zh-CN.md)、[远程 MCP 部署说明](docs/memo-vault-remote-mcp.zh-CN.md)、[授权与网关说明](docs/memo-vault-authorization.md) | 注：`memo-vault-authorization.md` 仍保留旧版“仅展示一次 token”描述，实际已改为 AES-GCM 加密保管 |
+| **Web3 支付与 BSC56 合约** | [支付架构与 API 全链路说明](docs/MEMO_Vault_支付架构实现与API全链路说明.zh-CN.md)、[GPU 服务器 BSC56 合约更新](docs/memo-vault-gpu-bsc56-contract-update.zh-CN.md)、[contracts/README.md](contracts/README.md)、[contracts/DEPLOYMENT.zh-CN.md](contracts/DEPLOYMENT.zh-CN.md) | 必读！涵盖主网地址、验单流程与本地 Hardhat 测试 |
+| **MEMO Plugins 对接** | [MEMO Plugins 需求说明书](docs/MEMO%20Plugins%20需求说明书.md)、[开发执行计划](docs/MEMO%20Plugins%20开发执行计划.zh-CN.md) | Chrome 插件本身在独立仓库 `/root/memo-plugins` |
+| **Agent Chat 与训练评测** | [个性化 RAG 设计](docs/superpowers/specs/2026-11-18-vault-agent-chat-personalized-rag-design.zh-CN.md)、[Agent Chat GPU 部署](docs/memo-vault-agent-chat-gpu-deployment.zh-CN.md)、[11-13 训练分析报告](reports/2026-11-13-openhands-sweagent-training-analysis.zh-CN.md)、[评测设计](reports/agent-eval-20261113/测试设计.zh-CN.md) | 注：`docs/vault-agent-chat.zh-CN.md` 滞后于代码（代码已默认开启子树 RAG 与文档附件） |
+| **服务器运维手册** | [GPU 基础部署](docs/memo-vault-gpu-deployment.zh-CN.md)、[GPU 远程 MCP 交接](docs/memo-vault-gpu-remote-mcp-handoff.zh-CN.md)、[旧 CPU 服务器运维](docs/memo-vault-server-operations.zh-CN.md) | 按服务器类型选用 |
+
+### 7.2 常用自动化测试命令
+
+```bash
+cd ~/MEMO_Vault_App
+
+# 代码规范 + 分层架构检查
+make lint
+
+# 单元测试 / 集成测试 / 完整 CI
+make test
+make integration
+make ci
+
+# 关键业务定向回归
+.venv/bin/pytest -q tests/integration/test_memo_contract_flow.py           # 本地 EVM 双合约注册 + MCP 支付闭环
+.venv/bin/pytest -q tests/integration/test_memo_vault_user_isolation.py    # 多租户数据隔离
+.venv/bin/pytest -q tests/unit/entrypoints/memo_vault/                     # Agent Chat RAG / 插件 / Web Data 导出
+.venv/bin/pytest -q tests/unit/test_entrypoints/test_memo_vault_billing.py # 计费与 x402
+.venv/bin/pytest -q tests/unit/test_entrypoints/test_memo_vault_mcp_http.py # 远程 Streamable HTTP MCP
+
+# 合约单元测试（Hardhat 内存链 31337）
+cd ~/MEMO_Vault_App/contracts && npm test
+
+# 前端类型检查与生产构建验证
+cd ~/MEMO_Vault_App/apps/memo-vault-ui && npm run build
+```
+
+### 7.3 交接时已知待收口事项（建议接手后优先处理）
+
+1. **工作区未提交代码收口**：当前本地有 5 个未提交修改文件（`agent_chat_attachments.py`、`agent_chat_context.py`、`agent_inference_worker.py`、`routes/agent_chat.py`、`test_plugin_agent_chat.py`），正在补全 Agent Chat 图片多模态能力，验证后需提交并补齐前端上传 UI 与框架模式降级提示。
+2. **修复脚本探针路径**：将 `scripts/start-memo-vault-local.sh` 中的 `http://127.0.0.1:8765/health` 改为 `http://127.0.0.1:8765/api/v1/auth/session`。
+3. **前端硬编码与未接线控件清理**：
+   - `BillingPage.tsx` 硬编码的剩余免费调用次数 `10` 改为后端返回；
+   - `AuthorizationMcpPage.tsx` 硬编码的远程 MCP 测试域名改为读取配置或当前域名；
+   - 按需补齐 `AgentChatPage.tsx` 的停止生成按钮（调用后端 `/cancel`）及插件 Token（`mvp_...`）的 UI 管理入口。
+4. **GPU 服务器同步与主网实测**：确认 GPU 测试服拉齐到最新 `main`、完成 `contracts/ npm ci` 与 `/etc/memo-vault/runtime.env` 17 项 BSC56 配置及私钥注入，并走通一次真实的 Binance Agentic Wallet 链上注册 + MCP 付费交付闭环。
+5. **仓库发布前基线核查**：历史校验记录曾提示需复核全仓 Ruff、`docs/openapi.json` 同步、以及早期提交 `25df783` 中误追踪的 Claude Manifest 文件清理。
+
+---
+
+## 8. 常用术语速查
+
+- **UMIF（Unified Memory Interchange Format）**：多平台导入的统一中间包格式（`schema_version=1.0.0`），用于校验、归档与投影，不是正式记忆本身。
+- **候选记忆 / MemCell**：从会话切分的记忆单元中抽取出的草稿；只有用户审核确认后才写入 EverOS 成为正式记忆（Markdown）。
+- **正式记忆库 & 项目空间**：以项目树为边界管理已确认记忆；Memory Pack、Knowledge 与 Agent Chat RAG 均按项目子树隔离检索。
+- **Data Vault vs Agent Vault**：面向 Chrome 插件（MEMO Plugins）的两条通道。前者保存完整离线网页 HTML5（不进入抽取与 Knowledge），后者将抓取的对话转为 UMIF 并可触发候选抽取。
+- **多租户命名空间（Tenant Space）**：最早创建的账户使用 `legacy` 根目录空间，其余账户自动分配独立 32 位十六进制目录，数据库、证据、授权与聊天状态完全隔离。
+- **外部授权、网关与 MCP**：所有者创建的 `live_scope` 或 `approved_pack` 凭据（`mv_...`）；外部客户端通过 `8766` HTTP 网关或 `8767/mcp` 远程 MCP 在权限与计费约束下读取数据。
+- **Agent ID 与 BSC 双合约**：用户持有的 `.ai` 域名（SPACE ID 解析 + BSC Agent ID ERC-721 校验）；首次注册通过 `MemoVaultRegistration` 付费激活，受费 MCP 调用通过 `MemoVaultPayment` 按次核销。

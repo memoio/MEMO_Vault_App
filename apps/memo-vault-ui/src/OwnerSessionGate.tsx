@@ -448,6 +448,8 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
               setMode("login");
               setError("");
               setForgotHint(false);
+              setPassword("");
+              setConfirmPassword("");
             }}
           >
             {tr("登录", "Sign In")}
@@ -461,6 +463,8 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
               setMode("register");
               setError("");
               setForgotHint(false);
+              setPassword("");
+              setConfirmPassword("");
             }}
           >
             {tr("邮箱注册", "Email Sign Up")}
@@ -520,7 +524,7 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
                       disabled={agentIdBusy}
                       autoCapitalize="none"
                       spellCheck={false}
-                      placeholder="amber123.ai"
+                      placeholder="name.ai"
                       onChange={(event) => setClaimAgentId(event.target.value)}
                       required
                     />
@@ -576,7 +580,7 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
                     disabled={agentIdBusy}
                     autoCapitalize="none"
                     spellCheck={false}
-                    placeholder="amber123.ai"
+                    placeholder="name.ai"
                     pattern="[A-Za-z0-9_-]{3,32}([.][Aa][Ii])?"
                     title={tr(
                       "请输入有效的 Agent ID，默认后缀为 .ai",
@@ -626,14 +630,14 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
             <p className="auth-agent-id-status" role="status">
               {agentIdStatus ||
                 tr(
-                  "请输入 Agent ID，例如 amber123.ai。",
-                  "Enter your Agent ID, e.g. amber123.ai.",
+                  "请输入 Agent ID，例如 name.ai。",
+                  "Enter your Agent ID, e.g. name.ai.",
                 )}
             </p>
           </section>
         ) : (
           <>
-            <form className="auth-form" onSubmit={handleSubmit}>
+            <form key={mode} className="auth-form" onSubmit={handleSubmit}>
               <label>
                 <span>{mode === "register" ? tr("邮箱地址", "Email Address") : tr("邮箱或 Agent ID", "Email or Agent ID")}</span>
                 <div className="auth-input-wrap">
@@ -641,8 +645,8 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
                   <input
                     type={mode === "register" ? "email" : "text"}
                     value={email}
-                    autoComplete="email"
-                    placeholder={mode === "register" ? "name@example.com" : tr("name@example.com 或 amber123.ai", "name@example.com or amber123.ai")}
+                    autoComplete={mode === "register" ? "email" : "username"}
+                    placeholder="name@example.com"
                     onChange={(e) => setEmail(e.target.value)}
                     required
                   />
@@ -756,6 +760,8 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
                       setMode("register");
                       setError("");
                       setForgotHint(false);
+                      setPassword("");
+                      setConfirmPassword("");
                     }}
                   >
                     {tr("立即创建", "Create one now")}
@@ -770,6 +776,8 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
                     onClick={() => {
                       setMode("login");
                       setError("");
+                      setPassword("");
+                      setConfirmPassword("");
                     }}
                   >
                     {tr("直接登录", "Sign in")}
