@@ -73,6 +73,9 @@ const PAGE_IDS = [
 
 type PageId = (typeof PAGE_IDS)[number];
 type ExtractState = "idle" | "running" | "done" | "failed" | "deferred";
+// Temporarily hide direct Copy & Download buttons in Export Center (Memory Pack); keep Authorize Pack active.
+const ENABLE_PACK_DIRECT_COPY_DOWNLOAD: boolean = false;
+
 type DeliveredPackSnapshot = PackExport & { delivery_action: "copy" | "download" };
 
 function formatSize(bytes: number): string {
@@ -467,9 +470,11 @@ function MemoryPackPage({
           <pre className="pack-rendered-preview" aria-label={deliveredSnapshot ? tr("最近交付的 Memory Pack 内容快照", "Recently delivered Memory Pack snapshot") : tr("服务端生成的 Memory Pack 预览", "Server-rendered Memory Pack preview")}>{deliveredSnapshot?.rendered_content ?? packPreview?.rendered_content ?? ""}</pre>
           <div className="pack-hash-line"><span>{tr("内容 SHA-256", "Content SHA-256")}</span><code>{deliveredSnapshot?.content_sha256 ?? packPreview?.content_sha256 ?? ""}</code></div>
           <div className="actions pack-delivery-actions">
-            <button className="primary-button" disabled={!packPreview || packPreview.included_count === 0 || previewLoading || exportBusy} onClick={() => openConfirmation("copy")}>{tr("复制", "Copy")}</button>
-            <button className="secondary-button" disabled={!packPreview || packPreview.included_count === 0 || previewLoading || exportBusy} onClick={() => openConfirmation("download")}>{tr("下载", "Download")}</button>
-            <button className="secondary-button" disabled={!packPreview || !packPreview.included_count || previewLoading || exportBusy || !["none", "id"].includes(evidenceMode)} title={authText.noEvidenceExport} onClick={() => openConfirmation("authorize")}>{authText.authorizePack}</button>
+            {ENABLE_PACK_DIRECT_COPY_DOWNLOAD ? <>
+              <button className="primary-button" disabled={!packPreview || packPreview.included_count === 0 || previewLoading || exportBusy} onClick={() => openConfirmation("copy")}>{tr("复制", "Copy")}</button>
+              <button className="secondary-button" disabled={!packPreview || packPreview.included_count === 0 || previewLoading || exportBusy} onClick={() => openConfirmation("download")}>{tr("下载", "Download")}</button>
+            </> : null}
+            <button className={ENABLE_PACK_DIRECT_COPY_DOWNLOAD ? "secondary-button" : "primary-button"} disabled={!packPreview || !packPreview.included_count || previewLoading || exportBusy || !["none", "id"].includes(evidenceMode)} title={authText.noEvidenceExport} onClick={() => openConfirmation("authorize")}>{authText.authorizePack}</button>
           </div>
         </> : <div className="pack-preview-empty">{previewLoading ? tr("正在生成预览…", "Generating preview…") : previewError ? tr("预览读取失败；可重试。", "Failed to load preview; please retry.") : hasScope ? tr("当前没有可展示的 Pack 预览。", "No Pack preview to display.") : tr("先选择项目空间和类型。", "Select project space and memory kinds first.")}</div>}
       </div>
