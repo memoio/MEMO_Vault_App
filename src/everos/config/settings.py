@@ -686,8 +686,19 @@ class KnowledgeSettings(BaseModel):
 
 
 class MemoVaultCandidateSettings(BaseModel):
-    """Optional Qwen tokenizer budgeting for Vault candidate extraction."""
+    """Dedicated company-API client and context config for Vault candidate extraction."""
 
+    protocol: Literal["openai_compatible"] = "openai_compatible"
+    base_url: str = ""
+    model: str = ""
+    api_key: SecretStr | None = None
+    api_key_env: str = "MEMO_VAULT_COMPANY_API_KEY"
+    timeout_seconds: float = Field(default=120.0, gt=0)
+    max_retries: int = Field(default=2, ge=0, le=5)
+    context_tokens: int = Field(default=32768, ge=4096, le=1_048_576)
+    max_output_tokens: int = Field(default=4096, ge=256, le=32768)
+    extra: dict[str, Any] = Field(default_factory=dict)
+    # 兼容历史配置字段；仅在未启用新通用配置时保留，不再覆盖公司 API 模型。
     qwen_context_tokens: int = Field(default=0, ge=0, le=32768)
     qwen_model: str | None = None
 

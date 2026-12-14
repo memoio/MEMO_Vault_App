@@ -1159,7 +1159,7 @@ export default function App() {
       setExtractState("done");
       setStep(4);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : tr("本地抽取失败，原文已保留。可重试。", "Local extraction failed; raw archive is preserved. You can retry."));
+      setError(reason instanceof Error ? reason.message : tr("候选抽取失败，原文已保留。可重试。", "Candidate extraction failed; raw archive is preserved. You can retry."));
       setExtractState("failed");
     } finally {
       setBusy(false);
@@ -1672,8 +1672,8 @@ export default function App() {
                 {source === "chatgpt" ? <ChatGPTReview batchId={batch.batch_id} /> : null}
                 <div className="extract-options">
                   <button className="extract-option" disabled={busy || extractState === "done"} onClick={() => void runExtraction()}>
-                    <strong>{extractState === "done" ? tr("此批次已抽取，请前往候选审核", "Batch Extracted · Go to Candidate Review") : busy ? tr("正在请求本地 EverOS…", "Requesting Local EverOS…") : tr("立即使用本地 EverOS 抽取", "Extract Now with Local EverOS")}</strong>
-                    <span>{tr("只发送到本机配置的 EverOS 服务，不使用云端回退。", "Sent strictly to your configured local EverOS service—no cloud fallback.")}</span>
+                    <strong>{extractState === "done" ? tr("此批次已抽取，请前往候选审核", "Batch Extracted · Go to Candidate Review") : busy ? tr("正在调用候选抽取服务…", "Requesting Candidate Extraction…") : tr("立即抽取候选记忆", "Extract Candidate Memories")}</strong>
+                    <span>{tr("使用服务端配置的抽取 API 生成候选记忆；失败时原文已保留，不回退到本地小模型。", "Uses the server-configured extraction API; raw archive stays readable and retryable without local small-model fallback.")}</span>
                   </button>
                   <button className="extract-option quiet" disabled={busy} onClick={deferExtraction}>
                     <strong>{tr("暂不抽取", "Skip Extraction for Now")}</strong>
@@ -1692,7 +1692,7 @@ export default function App() {
             {source !== "claude" && step === 4 && batch ? (
               <div className="import-card completion-card">
                 <div className={`completion-mark ${extractState === "done" ? "success-mark" : ""}`}>{extractState === "done" ? "✓" : "⌂"}</div>
-                <h2>{extractResult?.status === "deferred_tool_messages" ? tr("工具轨迹暂未抽取", "Tool Trajectories Deferred") : extractResult?.status === "unsupported_role_messages" ? tr("没有可抽取的聊天消息", "No Extractable Chat Messages") : extractResult?.status === "no_new_messages" ? tr("没有新的消息需要抽取", "No New Messages to Extract") : extractState === "done" ? tr("本地抽取已完成", "Local Extraction Complete") : tr("原文已安全归档", "Raw Archive Saved")}</h2>
+                <h2>{extractResult?.status === "deferred_tool_messages" ? tr("工具轨迹暂未抽取", "Tool Trajectories Deferred") : extractResult?.status === "unsupported_role_messages" ? tr("没有可抽取的聊天消息", "No Extractable Chat Messages") : extractResult?.status === "no_new_messages" ? tr("没有新的消息需要抽取", "No New Messages to Extract") : extractState === "done" ? tr("候选记忆抽取已完成", "Candidate Extraction Complete") : tr("原文已安全归档", "Raw Archive Saved")}</h2>
                 <p>{tr(`${batch.original_filename} 已保存到 Vault，包含 ${batch.conversation_count} 个会话和 ${batch.message_count} 条消息。`, `${batch.original_filename} is saved in Vault (${batch.conversation_count} conversations, ${batch.message_count} messages).`)}</p>
                 <dl className="receipt-grid">
                   <dt>{tr("项目空间", "Project Space")}</dt><dd>{projectName(batch.project_id)}</dd>

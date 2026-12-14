@@ -17,6 +17,9 @@ def test_candidate_extraction_api_returns_drafts_without_running_memorize(
     import everos.entrypoints.api.routes.memo_vault_candidates as route
 
     monkeypatch.setenv("EVEROS_ROOT", str(tmp_path))
+    monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__BASE_URL", "http://company.local/v1")
+    monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__MODEL", "company-test-model")
+    monkeypatch.setenv("MEMO_VAULT_COMPANY_API_KEY", "test-company-secret")
     load_settings.cache_clear()
     observed: dict[str, object] = {}
 
@@ -32,7 +35,7 @@ def test_candidate_extraction_api_returns_drafts_without_running_memorize(
         ]
 
     monkeypatch.setattr(route, "extract_chat_candidates", fake_extract)
-    monkeypatch.setattr(route, "get_llm_client", lambda: object())
+    monkeypatch.setattr(route, "get_memo_vault_candidate_llm_client", lambda _settings=None: object())
     app = create_app(lifespan_providers=[])
 
     async def request() -> httpx.Response:
@@ -70,10 +73,16 @@ def test_candidate_extraction_api_returns_drafts_without_running_memorize(
 
     assert response.status_code == 200, response.text
     data = response.json()["data"]
+    assert data["method"] == "company_api"
+    assert data["model"] == "company-test-model"
     assert data["candidate_count"] == 1
     assert data["candidates"][0]["kind"] == "fact"
     assert observed["user_id"] == "user-1"
     assert observed["messages"][1]["role"] == "assistant"
+    assert observed["context_tokens"] == 32768
+    assert observed["max_output_tokens"] == 4096
+    assert observed["qwen_context_tokens"] == 0
+    assert observed["qwen_model"] is None
     assert "agent_id" not in observed
 
 
@@ -122,7 +131,16 @@ def test_candidate_extraction_maps_invalid_atomic_fact_output_to_retryable_error
     monkeypatch.setattr(route, "load_settings", lambda: SimpleNamespace(
         boundary_detection=SimpleNamespace(hard_token_limit=4096, hard_msg_limit=50)
     ))
-    monkeypatch.setattr(route, "get_llm_client", lambda: object())
+    monkeypatch.setattr(
+        route,
+        "resolve_memo_vault_candidate_config",
+        lambda _settings=None: SimpleNamespace(
+            model="company-test-model",
+            context_tokens=32768,
+            max_output_tokens=4096,
+        ),
+    )
+    monkeypatch.setattr(route, "get_memo_vault_candidate_llm_client", lambda _settings=None: object())
     monkeypatch.setattr(route, "extract_chat_candidates", fail_extraction)
     app = create_app(lifespan_providers=[])
 
@@ -163,13 +181,13 @@ def test_candidate_extraction_reports_missing_llm_config_without_internal_error(
 
     monkeypatch.setenv("EVEROS_ROOT", str(tmp_path))
 
-    def fail_llm_client() -> object:
-        raise route.LLMNotConfiguredError("missing local LLM config")
+    def fail_candidate_config(_settings=None) -> object:  # type: ignore[no-untyped-def]
+        raise route.LLMNotConfiguredError("missing memo_vault_candidates config")
 
     monkeypatch.setattr(
         route,
-        "get_llm_client",
-        fail_llm_client,
+        "resolve_memo_vault_candidate_config",
+        fail_candidate_config,
     )
     monkeypatch.setattr(
         route,
@@ -206,7 +224,113 @@ def test_candidate_extraction_reports_missing_llm_config_without_internal_error(
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "PROVIDER_NOT_CONFIGURED"
-    assert "section [llm]" in response.json()["error"]["message"]
+    assert "section [memo_vault_candidates]" in response.json()["error"]["message"]
+
+
+def test_candidate_extraction_does_not_fallback_to_llm_or_qwen_when_unconfigured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from everos.component.llm import reset_memo_vault_candidate_client
+
+    monkeypatch.setenv("EVEROS_ROOT", str(tmp_path))
+    monkeypatch.setenv("EVEROS_LLM__BASE_URL", "http://local-ollama.invalid/v1")
+    monkeypatch.setenv("EVEROS_LLM__API_KEY", "local-key")
+    monkeypatch.setenv("EVEROS_LLM__MODEL", "qwen2.5:3b")
+    monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__BASE_URL", "")
+    monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__MODEL", "")
+    monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__API_KEY", "")
+    monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__QWEN_MODEL", "qwen2.5:3b")
+    monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__QWEN_CONTEXT_TOKENS", "8192")
+    monkeypatch.delenv("MEMO_VAULT_COMPANY_API_KEY", raising=False)
+    load_settings.cache_clear()
+    reset_memo_vault_candidate_client()
+    app = create_app(lifespan_providers=[])
+
+    async def request() -> httpx.Response:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            return await client.post(
+                "/api/v2/memo-vault/candidates/extract",
+                json={
+                    "batch_id": "batch-1",
+                    "session_id": "session-1",
+                    "app_id": "memo-vault",
+                    "project_id": "project-a",
+                    "user_id": "user-1",
+                    "agent_id": "agent-1",
+                    "messages": [{
+                        "id": "message-1",
+                        "role": "user",
+                        "content": "Please be concise.",
+                        "timestamp_ms": 1000,
+                    }],
+                },
+            )
+
+    response = asyncio.run(request())
+    load_settings.cache_clear()
+    reset_memo_vault_candidate_client()
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "PROVIDER_NOT_CONFIGURED"
+    assert "section [memo_vault_candidates]" in response.json()["error"]["message"]
+
+
+def test_candidate_extraction_ignores_legacy_qwen_model_when_company_api_configured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import everos.entrypoints.api.routes.memo_vault_candidates as route
+    from everos.component.llm import reset_memo_vault_candidate_client
+
+    monkeypatch.setenv("EVEROS_ROOT", str(tmp_path))
+    monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__BASE_URL", "http://company.local/v1")
+    monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__MODEL", "corp-extractor-v1")
+    monkeypatch.setenv("MEMO_VAULT_COMPANY_API_KEY", "secret-corp-key")
+    monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__QWEN_MODEL", "qwen2.5:3b")
+    monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__QWEN_CONTEXT_TOKENS", "8192")
+    load_settings.cache_clear()
+    reset_memo_vault_candidate_client()
+    observed: dict[str, object] = {}
+
+    async def fake_extract(**kwargs):  # type: ignore[no-untyped-def]
+        observed.update(kwargs)
+        return []
+
+    monkeypatch.setattr(route, "extract_chat_candidates", fake_extract)
+    app = create_app(lifespan_providers=[])
+
+    async def request() -> httpx.Response:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            return await client.post(
+                "/api/v2/memo-vault/candidates/extract",
+                json={
+                    "batch_id": "batch-1",
+                    "session_id": "session-1",
+                    "app_id": "memo-vault",
+                    "project_id": "project-a",
+                    "user_id": "user-1",
+                    "agent_id": "agent-1",
+                    "messages": [{
+                        "id": "message-1",
+                        "role": "user",
+                        "content": "Please be concise.",
+                        "timestamp_ms": 1000,
+                    }],
+                },
+            )
+
+    response = asyncio.run(request())
+    load_settings.cache_clear()
+    reset_memo_vault_candidate_client()
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["model"] == "corp-extractor-v1"
+    assert observed["qwen_model"] is None
+    assert observed["qwen_context_tokens"] == 0
+    assert observed["context_tokens"] == 32768
 
 
 def test_approved_candidate_publish_is_idempotent_and_writes_exact_text(

@@ -120,6 +120,7 @@ def _persist_candidates(
     batch_id: str,
     batch: Mapping[str, object],
     candidates: object,
+    extraction_method: str = "company_api",
 ) -> int:
     """Persist a whole extraction result with its evidence in one transaction."""
     if not isinstance(candidates, list):
@@ -279,9 +280,9 @@ def _persist_candidates(
                 )
         connection.execute(
             """UPDATE import_batches SET extraction_status = 'extracted',
-               extraction_method = 'local', error_stage = NULL,
+               extraction_method = ?, error_stage = NULL,
                error_code = NULL, error_message = NULL WHERE id = ?""",
-            (batch_id,),
+            (extraction_method, batch_id),
         )
         connection.execute(
             """INSERT INTO import_events (id, batch_id, event_type)
@@ -608,6 +609,7 @@ async def extract_import(
             batch_id=batch_id,
             batch=batch,
             candidates=result.get("candidates", []),
+            extraction_method=str(result.get("method") or "company_api"),
         )
     except Exception as exc:
         if isinstance(exc, HTTPException) and isinstance(exc.detail, dict):

@@ -9,14 +9,20 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 import sqlite3
+import time
 from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
+import openai
 from pydantic import BaseModel, Field
 from everalgo.llm import LLMError
 
-from everos.component.llm import LLMNotConfiguredError, get_llm_client
+from everos.component.llm import (
+    LLMNotConfiguredError,
+    get_memo_vault_candidate_llm_client,
+    resolve_memo_vault_candidate_config,
+)
 from everos.config import load_settings
 from everos.core.errors import ExternalServiceError, ProviderNotConfiguredError
 from everos.core.observability.logging import get_logger
@@ -64,7 +70,8 @@ class CandidateExtractionRequest(BaseModel):
 
 class CandidateExtractionResponse(BaseModel):
     status: Literal["extracted"] = "extracted"
-    method: Literal["local"] = "local"
+    method: Literal["company_api", "local"] = "company_api"
+    model: str | None = None
     candidate_count: int
     candidates: list[dict[str, object]]
     candidate_scope: dict[str, str]
@@ -116,24 +123,48 @@ async def extract_candidates(
     body: CandidateExtractionRequest, request: Request
 ) -> SuccessEnvelope[CandidateExtractionResponse]:
     settings = load_settings()
+    request_id = extract_request_id(request)
+    started = time.monotonic()
+    model_name: str | None = None
     try:
+        candidate_cfg = resolve_memo_vault_candidate_config(settings)
+        model_name = candidate_cfg.model
+        llm_client = get_memo_vault_candidate_llm_client(settings)
         candidates = await extract_chat_candidates(
             batch_id=body.batch_id,
             session_id=body.session_id,
             user_id=body.user_id,
             messages=[message.model_dump() for message in body.messages],
-            llm_client=get_llm_client(),
+            llm_client=llm_client,
             prompt_loader=PromptLoader(Path(__file__).resolve().parents[3] / "config"),
             hard_token_limit=settings.boundary_detection.hard_token_limit,
             hard_msg_limit=settings.boundary_detection.hard_msg_limit,
-            qwen_context_tokens=settings.memo_vault_candidates.qwen_context_tokens,
-            qwen_model=settings.memo_vault_candidates.qwen_model,
+            context_tokens=candidate_cfg.context_tokens,
+            max_output_tokens=candidate_cfg.max_output_tokens,
+            qwen_context_tokens=0,
+            qwen_model=None,
         )
     except LLMNotConfiguredError as exc:
+        logger.warning(
+            "memo_vault_candidate_api_not_configured",
+            request_id=request_id,
+            batch_id=body.batch_id,
+        )
         raise ProviderNotConfiguredError(
-            provider="llm", feature="memo_vault_candidate_extraction"
+            provider="memo_vault_candidates",
+            feature="memo_vault_candidate_extraction",
         ) from exc
     except CandidateExtractionFormatError as exc:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        logger.warning(
+            "memo_vault_candidate_format_failed",
+            request_id=request_id,
+            batch_id=body.batch_id,
+            model=model_name,
+            stage=exc.stage,
+            reason=exc.reason,
+            elapsed_ms=elapsed_ms,
+        )
         stage_label = {
             "boundary": "会话切分",
             "episode": "情节",
@@ -153,20 +184,43 @@ async def extract_candidates(
         error.stage = {"boundary": "model_boundary", "episode": "model_episode", "atomic_fact": "model_atomic_fact", "preference": "model_preference", "profile": "model_profile"}[exc.stage]
         raise error from exc
     except LLMError as exc:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        cause = exc.__cause__
         logger.warning(
             "memo_vault_candidate_model_call_failed",
+            request_id=request_id,
+            batch_id=body.batch_id,
+            model=model_name,
+            elapsed_ms=elapsed_ms,
             error_type=type(exc).__name__,
-            cause_type=type(exc.__cause__).__name__ if exc.__cause__ else None,
+            cause_type=type(cause).__name__ if cause else None,
         )
-        error = ExternalServiceError(
-            "候选抽取模型调用失败；请检查本地 Ollama 的结构化输出支持与运行日志。"
-        )
+        if isinstance(cause, openai.RateLimitError):
+            detail_msg = "候选抽取 API 触发限流（429），原文已保留，请稍后重试。"
+        elif isinstance(cause, openai.APITimeoutError):
+            detail_msg = "候选抽取 API 请求超时，原文已保留，请稍后重试。"
+        elif isinstance(cause, openai.AuthenticationError):
+            detail_msg = "候选抽取 API 鉴权失败，原文已保留，请检查服务端密钥配置后重试。"
+        else:
+            detail_msg = "候选抽取 API 调用失败，原文已保留，请检查服务端抽取 API 配置与运行日志后重试。"
+        error = ExternalServiceError(detail_msg)
         error.stage = "model_call"
         raise error from exc
 
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    logger.info(
+        "memo_vault_candidate_extraction_completed",
+        request_id=request_id,
+        batch_id=body.batch_id,
+        model=model_name,
+        candidate_count=len(candidates),
+        elapsed_ms=elapsed_ms,
+    )
     return SuccessEnvelope(
-        request_id=extract_request_id(request),
+        request_id=request_id,
         data=CandidateExtractionResponse(
+            method="company_api",
+            model=model_name,
             candidate_count=len(candidates),
             candidates=candidates,
             candidate_scope={

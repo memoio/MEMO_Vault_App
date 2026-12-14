@@ -77,6 +77,123 @@ class LLMNotConfiguredError(RuntimeError):
 _llm_client: LLMClient | None = None
 _multimodal_client: LLMClient | None = None
 _decider_client: LLMClient | None = None
+_memo_vault_candidate_client: LLMClient | None = None
+_memo_vault_candidate_client_key: tuple[object, ...] | None = None
+
+
+@dataclass(frozen=True)
+class MemoVaultCandidateClientConfig:
+    """Resolved company-API config for MEMO Vault candidate extraction."""
+
+    model: str
+    api_key: str
+    base_url: str
+    timeout_seconds: float
+    max_retries: int
+    context_tokens: int
+    max_output_tokens: int
+    extra: dict[str, Any]
+    cache_key: tuple[object, ...]
+
+
+def resolve_memo_vault_candidate_config(
+    settings: Settings | None = None,
+) -> MemoVaultCandidateClientConfig:
+    """Resolve dedicated candidate-extraction API config without [llm] fallback."""
+    import hashlib
+    import json
+    import os
+
+    resolved = settings if settings is not None else load_settings()
+    cfg = resolved.memo_vault_candidates
+    base_url = cfg.base_url.strip()
+    if not base_url:
+        raise LLMNotConfiguredError(
+            missing_config_error(
+                "Memo Vault candidate base_url", "memo_vault_candidates"
+            )
+        )
+    model = cfg.model.strip()
+    if not model:
+        raise LLMNotConfiguredError(
+            missing_config_error("Memo Vault candidate model", "memo_vault_candidates")
+        )
+    api_key = cfg.api_key.get_secret_value().strip() if cfg.api_key else ""
+    env_name = cfg.api_key_env.strip()
+    if not api_key and env_name:
+        api_key = os.environ.get(env_name, "").strip()
+    if not api_key:
+        raise LLMNotConfiguredError(
+            missing_config_error(
+                "Memo Vault candidate api_key", "memo_vault_candidates"
+            )
+        )
+    extra = dict(cfg.extra or {})
+    key_digest = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+    cache_key = (
+        cfg.protocol,
+        base_url,
+        model,
+        key_digest,
+        float(cfg.timeout_seconds),
+        int(cfg.max_retries),
+        json.dumps(extra, sort_keys=True, ensure_ascii=False),
+    )
+    return MemoVaultCandidateClientConfig(
+        model=model,
+        api_key=api_key,
+        base_url=base_url,
+        timeout_seconds=float(cfg.timeout_seconds),
+        max_retries=int(cfg.max_retries),
+        context_tokens=int(cfg.context_tokens),
+        max_output_tokens=int(cfg.max_output_tokens),
+        extra=extra,
+        cache_key=cache_key,
+    )
+
+
+def get_memo_vault_candidate_llm_client(
+    settings: Settings | None = None,
+) -> LLMClient:
+    """Return the dedicated candidate-extraction client using company API settings."""
+    global _memo_vault_candidate_client, _memo_vault_candidate_client_key
+    from pydantic import SecretStr
+
+    resolved = settings if settings is not None else load_settings()
+    cfg = resolve_memo_vault_candidate_config(resolved)
+    if (
+        _memo_vault_candidate_client is None
+        or _memo_vault_candidate_client_key != cfg.cache_key
+    ):
+        client: LLMClient = build_client(
+            LLMConfig(
+                model=cfg.model,
+                api_key=SecretStr(cfg.api_key),
+                base_url=cfg.base_url,
+                timeout=cfg.timeout_seconds,
+                extra=dict(cfg.extra),
+            )
+        )
+        sdk_client = getattr(client, "_client", None)
+        if sdk_client is not None and hasattr(sdk_client, "with_options"):
+            setattr(client, "_client", sdk_client.with_options(max_retries=cfg.max_retries))
+        if resolved.observability.enabled:
+            client = UsageRecordingClient(client)
+        _memo_vault_candidate_client = _LoggingLLMClient(client)
+        _memo_vault_candidate_client_key = cfg.cache_key
+        logger.info(
+            "memo_vault_candidate_llm_client_built",
+            model=cfg.model,
+            base_url=cfg.base_url,
+        )
+    return _memo_vault_candidate_client
+
+
+def reset_memo_vault_candidate_client() -> None:
+    """Reset cached candidate-extraction LLM client (for tests/reconfig)."""
+    global _memo_vault_candidate_client, _memo_vault_candidate_client_key
+    _memo_vault_candidate_client = None
+    _memo_vault_candidate_client_key = None
 
 
 def get_llm_client() -> LLMClient:

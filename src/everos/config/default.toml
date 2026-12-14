@@ -168,11 +168,19 @@ hard_token_limit = 65536
 hard_msg_limit = 500
 
 [memo_vault_candidates]
-# Disabled by default. When using the Qwen2.5 3B Ollama 8192-context model,
-# set this to 8192 after installing the local Qwen tokenizer and verifying
-# the actual runtime context. This only affects Vault candidate extraction.
+# Dedicated OpenAI-compatible company API for MEMO Vault candidate extraction.
+# Never falls back to [llm] (local small model). Configure via <root>/everos.toml
+# or EVEROS_MEMO_VAULT_CANDIDATES__* env vars (secret via api_key or MEMO_VAULT_COMPANY_API_KEY).
+protocol = "openai_compatible"
+base_url = ""
+model = ""
+api_key_env = "MEMO_VAULT_COMPANY_API_KEY"
+timeout_seconds = 120.0
+max_retries = 2
+context_tokens = 32768
+max_output_tokens = 4096
+# Legacy fields retained only for compatibility; never override company API model.
 qwen_context_tokens = 0
-# Optional dedicated Ollama model name; leave unset to use [llm].model.
 
 [memorize]
 # Conversation mode. Selects the boundary detector and which pipelines run:

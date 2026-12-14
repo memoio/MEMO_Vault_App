@@ -732,6 +732,8 @@ class EverOSHttpAdapter:
                         "EverOS health check did not report status=ok.", stage="everos_health"
                     )
                 candidates: list[dict[str, object]] = []
+                extraction_method = "company_api"
+                extraction_model: str | None = None
                 for conversation_id, items in conversations.items():
                     conversation_digest = hashlib.sha256(
                         conversation_id.encode()
@@ -769,6 +771,12 @@ class EverOSHttpAdapter:
                                 "EverOS did not return candidate extraction results "
                                 f"conversation {conversation_id}.", stage="everos_contract"
                             )
+                        raw_method = response_data.get("method")
+                        if isinstance(raw_method, str) and raw_method.strip():
+                            extraction_method = raw_method.strip()
+                        raw_model = response_data.get("model")
+                        if isinstance(raw_model, str) and raw_model.strip():
+                            extraction_model = raw_model.strip()
                         for candidate in response_data["candidates"]:
                             if not isinstance(candidate, dict):
                                 raise EverOSAdapterError(
@@ -790,16 +798,17 @@ class EverOSHttpAdapter:
                             candidates.append(candidate)
             except httpx.HTTPError as exc:
                 raise EverOSAdapterError(
-                    "Could not connect to EverOS while requesting local extraction "
+                    "Could not connect to EverOS while requesting candidate extraction "
                     f"({type(exc).__name__}).", stage="everos_health"
                 ) from exc
             except ValueError as exc:
                 raise EverOSAdapterError(
-                    "EverOS returned an invalid response during local extraction.", stage="everos_contract"
+                    "EverOS returned an invalid response during candidate extraction.", stage="everos_contract"
                 ) from exc
         return {
             "status": "extracted",
-            "method": "local",
+            "method": extraction_method,
+            **({"model": extraction_model} if extraction_model else {}),
             "candidate_count": len(candidates),
             "candidate_scope": {
                 "app_id": app_id,

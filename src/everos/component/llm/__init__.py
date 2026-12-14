@@ -21,9 +21,19 @@ External usage::
 """
 
 from .client import LLMNotConfiguredError as LLMNotConfiguredError
+from .client import MemoVaultCandidateClientConfig as MemoVaultCandidateClientConfig
 from .client import get_decider_llm_client as get_decider_llm_client
 from .client import get_llm_client as get_llm_client
+from .client import (
+    get_memo_vault_candidate_llm_client as get_memo_vault_candidate_llm_client,
+)
 from .client import get_multimodal_llm_client as get_multimodal_llm_client
+from .client import (
+    reset_memo_vault_candidate_client as reset_memo_vault_candidate_client,
+)
+from .client import (
+    resolve_memo_vault_candidate_config as resolve_memo_vault_candidate_config,
+)
 from .factory import build_llm_provider as build_llm_provider
 from .openai_provider import OpenAIProvider as OpenAIProvider
 from .protocol import ChatMessage as ChatMessage
@@ -38,10 +48,14 @@ __all__ = [
     "LLMClient",
     "LLMError",
     "LLMNotConfiguredError",
+    "MemoVaultCandidateClientConfig",
     "OpenAIProvider",
     "Usage",
     "build_llm_provider",
     "get_decider_llm_client",
     "get_llm_client",
+    "get_memo_vault_candidate_llm_client",
     "get_multimodal_llm_client",
+    "reset_memo_vault_candidate_client",
+    "resolve_memo_vault_candidate_config",
 ]

@@ -116,12 +116,21 @@ def _qwen_token_counter() -> Callable[[str], int]:
 class _ContextGuardClient:
     """Keep the full rendered prompt and output reserve inside one context."""
 
-    def __init__(self, inner: LLMClient, *, token_counter: Callable[[str], int], context_tokens: int, model: str | None = None) -> None:
+    def __init__(
+        self,
+        inner: LLMClient,
+        *,
+        token_counter: Callable[[str], int],
+        context_tokens: int,
+        max_output_tokens: int = _OUTPUT_TOKEN_BUDGET,
+        model: str | None = None,
+    ) -> None:
         self._inner, self._count, self._context = inner, token_counter, context_tokens
+        self._max_output_tokens = max(256, int(max_output_tokens or _OUTPUT_TOKEN_BUDGET))
         self._model = model
 
     async def chat(self, messages: list[LLMChatMessage], *, max_tokens: int | None = None, **kwargs: Any) -> ChatResponse:
-        output_tokens = min(max_tokens or _OUTPUT_TOKEN_BUDGET, _OUTPUT_TOKEN_BUDGET)
+        output_tokens = min(max_tokens or self._max_output_tokens, self._max_output_tokens)
         prompt_tokens = sum(self._count(str(message.content)) for message in messages)
         if prompt_tokens + output_tokens + 256 > self._context:
             logger.warning("memo_vault_candidate_context_overflow", prompt_tokens=prompt_tokens, output_tokens=output_tokens, context_tokens=self._context)
@@ -135,9 +144,16 @@ class _ContextGuardClient:
 class _StructuredOutputClient:
     """Constrain only the MEMO Vault extractor calls to a JSON schema."""
 
-    def __init__(self, inner: LLMClient, schema: type[BaseModel]) -> None:
+    def __init__(
+        self,
+        inner: LLMClient,
+        schema: type[BaseModel],
+        *,
+        max_output_tokens: int = _OUTPUT_TOKEN_BUDGET,
+    ) -> None:
         self._inner = inner
         self._schema = schema
+        self._max_output_tokens = max(256, int(max_output_tokens or _OUTPUT_TOKEN_BUDGET))
         self.output_truncated = False
 
     async def chat(
@@ -156,7 +172,7 @@ class _StructuredOutputClient:
                 messages,
                 model=model,
                 temperature=temperature,
-                max_tokens=min(max_tokens or _OUTPUT_TOKEN_BUDGET, _OUTPUT_TOKEN_BUDGET),
+                max_tokens=min(max_tokens or self._max_output_tokens, self._max_output_tokens),
                 response_format=self._schema,
                 **extra,
             )
@@ -229,6 +245,8 @@ async def extract_chat_candidates(
     prompt_loader: PromptLoader,
     hard_token_limit: int,
     hard_msg_limit: int,
+    context_tokens: int = 0,
+    max_output_tokens: int = _OUTPUT_TOKEN_BUDGET,
     qwen_context_tokens: int = 0,
     qwen_model: str | None = None,
 ) -> list[dict[str, object]]:
@@ -256,9 +274,32 @@ async def extract_chat_candidates(
     token_counter = count_tokens
     chunk_budget = _CHUNK_TOKEN_BUDGET
     message_budget = _MESSAGE_TOKEN_BUDGET
-    configured_context = qwen_context_tokens
-    if configured_context:
-        context_tokens = int(configured_context)
+    output_budget = max(256, int(max_output_tokens or _OUTPUT_TOKEN_BUDGET))
+    if context_tokens:
+        resolved_context = int(context_tokens)
+        if not 4096 <= resolved_context <= 1_048_576:
+            raise ValueError("memo_vault_candidates.context_tokens must be between 4096 and 1048576")
+        from everalgo.boundary.chat import BATCH_BOUNDARY_DETECT_PROMPT_EN
+        boundary_prompt = prompt_loader.load("boundary_detection") or BATCH_BOUNDARY_DETECT_PROMPT_EN
+        fixed_prompt_tokens = max(
+            token_counter(boundary_prompt),
+            token_counter(native_prompt_in_english(EPISODE_GENERATION_PROMPT) + DEFAULT_CUSTOM_INSTRUCTIONS),
+            token_counter(native_prompt_in_english(PROFILE_INITIAL_EXTRACTION_PROMPT) + PROFILE_QUALITY_RULES_EN),
+        )
+        chunk_budget = min(12000, resolved_context - output_budget - fixed_prompt_tokens - 1024)
+        if chunk_budget < 256:
+            raise CandidateContextBudgetError("Configured context is too small for candidate prompts")
+        message_budget = min(6000, chunk_budget - 48)
+        llm_client = _ContextGuardClient(
+            llm_client,
+            token_counter=token_counter,
+            context_tokens=resolved_context,
+            max_output_tokens=output_budget,
+            model=None,
+        )
+        logger.info("memo_vault_candidate_context_budget_applied", context_tokens=resolved_context, chunk_tokens=chunk_budget, message_tokens=message_budget, output_tokens=output_budget, fixed_prompt_tokens=fixed_prompt_tokens)
+    elif qwen_context_tokens:
+        context_tokens = int(qwen_context_tokens)
         if not 4096 <= context_tokens <= 32768:
             raise ValueError("memo_vault_candidates.qwen_context_tokens must be between 4096 and 32768")
         token_counter = _qwen_token_counter()
@@ -269,11 +310,17 @@ async def extract_chat_candidates(
             token_counter(native_prompt_in_english(EPISODE_GENERATION_PROMPT) + DEFAULT_CUSTOM_INSTRUCTIONS),
             token_counter(native_prompt_in_english(PROFILE_INITIAL_EXTRACTION_PROMPT) + PROFILE_QUALITY_RULES_EN),
         )
-        chunk_budget = min(3000, context_tokens - _OUTPUT_TOKEN_BUDGET - fixed_prompt_tokens - 1024)
+        chunk_budget = min(3000, context_tokens - output_budget - fixed_prompt_tokens - 1024)
         if chunk_budget < 256:
             raise CandidateContextBudgetError("Configured context is too small for candidate prompts")
         message_budget = min(2400, chunk_budget - 48)
-        llm_client = _ContextGuardClient(llm_client, token_counter=token_counter, context_tokens=context_tokens, model=qwen_model)
+        llm_client = _ContextGuardClient(
+            llm_client,
+            token_counter=token_counter,
+            context_tokens=context_tokens,
+            max_output_tokens=output_budget,
+            model=qwen_model,
+        )
         logger.info("memo_vault_candidate_qwen_budget", context_tokens=context_tokens, chunk_tokens=chunk_budget, message_tokens=message_budget, fixed_prompt_tokens=fixed_prompt_tokens)
 
     cells: list[tuple[MemCell, list[_MessagePiece]]] = []
@@ -288,7 +335,7 @@ async def extract_chat_candidates(
             "boundary",
             lambda: detect_boundaries(
                 [piece.message for piece in chunk],
-                llm=_StructuredOutputClient(llm_client, _BoundaryOutput),
+                llm=_StructuredOutputClient(llm_client, _BoundaryOutput, max_output_tokens=output_budget),
                 is_final=True,
                 prompt=prompt_loader.load("boundary_detection"),
                 hard_token_limit=min(hard_token_limit, chunk_budget),
@@ -300,7 +347,7 @@ async def extract_chat_candidates(
         for cell in boundary.cells:
             source_pieces, cursor = _source_pieces_for_cell(cell, chunk, cursor)
             cells.append((cell, source_pieces))
-    episode_client = _StructuredOutputClient(llm_client, _EpisodeOutput)
+    episode_client = _StructuredOutputClient(llm_client, _EpisodeOutput, max_output_tokens=output_budget)
     episode_extractor = EpisodeExtractor(llm=episode_client)
     candidates: list[dict[str, object]] = []
     seen_preferences: list[str] = []
