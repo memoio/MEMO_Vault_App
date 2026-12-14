@@ -70,6 +70,13 @@ def _start_mock_openai_server(state: _MockCompanyState) -> tuple[str, ThreadingH
                 self._send_json(401, {"error": {"message": "Invalid API key"}})
                 return
 
+            if body.get("response_format") == {"type": "json_object"} and (
+                body.get("thinking") != {"type": "disabled"}
+                or "JSON object" not in body["messages"][0]["content"]
+            ):
+                self._send_json(400, {"error": {"message": "Invalid DeepSeek JSON request"}})
+                return
+
             if state.mode == "rate_limit":
                 self._send_json(
                     429,
@@ -104,6 +111,9 @@ def _start_mock_openai_server(state: _MockCompanyState) -> tuple[str, ThreadingH
                     if isinstance(response_format, dict)
                     else None
                 )
+                if response_format == {"type": "json_object"}:
+                    prefix = body["messages"][0]["content"].split(" JSON schema:", 1)[0]
+                    schema_name = prefix.rsplit(" ", 1)[-1]
                 if schema_name == "_BoundaryOutput":
                     content = json.dumps(
                         {
@@ -181,9 +191,9 @@ def _start_poison_llm_server(hits: list[str]) -> tuple[str, ThreadingHTTPServer]
     return f"http://127.0.0.1:{port}/v1", server
 
 
-@pytest.fixture
+@pytest.fixture(params=["openai_compatible", "deepseek"])
 def everos_http_server(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ) -> Iterator[dict[str, Any]]:
     evidence_text = "Please keep technical replies concise and structured."
     company_state = _MockCompanyState(
@@ -208,7 +218,7 @@ def everos_http_server(
     monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__QWEN_CONTEXT_TOKENS", "8192")
 
     # 配置公司统一 OpenAI 兼容抽取 API。
-    monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__PROTOCOL", "openai_compatible")
+    monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__PROTOCOL", request.param)
     monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__BASE_URL", company_url)
     monkeypatch.setenv("EVEROS_MEMO_VAULT_CANDIDATES__MODEL", "corp-memory-extractor-v1")
     monkeypatch.setenv("MEMO_VAULT_COMPANY_API_KEY", "corp-secret-token-123")
@@ -240,6 +250,7 @@ def everos_http_server(
             "everos_url": everos_url,
             "company_url": company_url,
             "company_state": company_state,
+            "protocol": request.param,
             "poison_hits": poison_hits,
             "evidence_text": evidence_text,
             "tmp_path": tmp_path,
@@ -349,6 +360,10 @@ def test_web_import_and_confirm_uses_company_api_without_local_fallback(
     assert len(company_state.requests) >= 3
     assert all(req["auth_ok"] for req in company_state.requests)
     assert all(req["model"] == "corp-memory-extractor-v1" for req in company_state.requests)
+    if everos_http_server["protocol"] == "deepseek":
+        assert all(
+            req["response_format"] == {"type": "json_object"} for req in company_state.requests
+        )
     assert poison_hits == []
 
 

@@ -688,7 +688,7 @@ class KnowledgeSettings(BaseModel):
 class MemoVaultCandidateSettings(BaseModel):
     """Dedicated company-API client and context config for Vault candidate extraction."""
 
-    protocol: Literal["openai_compatible"] = "openai_compatible"
+    protocol: Literal["openai_compatible", "deepseek"] = "openai_compatible"
     base_url: str = ""
     model: str = ""
     api_key: SecretStr | None = None

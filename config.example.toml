@@ -72,9 +72,9 @@ max_concurrent  = 5
 #
 # ── MEMO Vault 候选记忆抽取专用公司 API（不与对话模型混用，且不回退到本地 [llm]）──
 # [memo_vault_candidates]
-# protocol          = "openai_compatible"
-# base_url          = "https://your-company-api.example.com/v1"
-# model             = "your-candidate-extraction-model"
+# protocol          = "deepseek"
+# base_url          = "https://api.deepseek.com"
+# model             = "deepseek-flash"
 # api_key_env       = "MEMO_VAULT_COMPANY_API_KEY"
 # timeout_seconds   = 120.0
 # max_retries       = 2

@@ -9,14 +9,15 @@ provider) instead of silently failing per-request downstream.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from everalgo.llm import build_client
+from everalgo.llm import LLMError, build_client
 from everalgo.llm.config import LLMConfig
 from everalgo.llm.protocols import LLMClient
 from everalgo.llm.types import ChatMessage, ChatResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from everos.component.utils.config_hints import missing_config_error
 from everos.config import Settings, load_settings
@@ -70,6 +71,46 @@ class _LoggingLLMClient:
         return resp
 
 
+class _JSONObjectCandidateClient:
+    """Use JSON object mode and validate candidate schemas locally."""
+
+    def __init__(self, inner: LLMClient) -> None:
+        self._inner = inner
+
+    async def chat(
+        self,
+        messages: list[ChatMessage],
+        *,
+        model: str | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        response_format: type[BaseModel] | None = None,
+        **extra: Any,
+    ) -> ChatResponse:
+        instruction = "Return one JSON object, without markdown."
+        if response_format is not None:
+            instruction += (
+                f" Use the {response_format.__name__} JSON schema: "
+                f"{json.dumps(response_format.model_json_schema(), ensure_ascii=False)}"
+            )
+        response = await self._inner.chat(
+            [ChatMessage(role="system", content=instruction), *messages],
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            **extra,
+        )
+        if response_format is None:
+            return response
+        if response.finish_reason == "length" or not response.content.strip():
+            raise LLMError("Candidate API returned an incomplete or empty JSON object")
+        try:
+            parsed = response_format.model_validate_json(response.content)
+        except ValidationError:
+            raise LLMError("Candidate API JSON does not match the extraction schema") from None
+        return response.model_copy(update={"parsed": parsed})
+
+
 class LLMNotConfiguredError(RuntimeError):
     """Raised when ``settings.llm`` is missing ``api_key`` or ``base_url``."""
 
@@ -93,6 +134,7 @@ class MemoVaultCandidateClientConfig:
     context_tokens: int
     max_output_tokens: int
     extra: dict[str, Any]
+    json_object: bool
     cache_key: tuple[object, ...]
 
 
@@ -101,7 +143,6 @@ def resolve_memo_vault_candidate_config(
 ) -> MemoVaultCandidateClientConfig:
     """Resolve dedicated candidate-extraction API config without [llm] fallback."""
     import hashlib
-    import json
     import os
 
     resolved = settings if settings is not None else load_settings()
@@ -129,6 +170,13 @@ def resolve_memo_vault_candidate_config(
             )
         )
     extra = dict(cfg.extra or {})
+    json_object = cfg.protocol == "deepseek"
+    if json_object:
+        extra["response_format"] = {"type": "json_object"}
+        extra["extra_body"] = {
+            **extra.get("extra_body", {}),
+            "thinking": {"type": "disabled"},
+        }
     key_digest = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
     cache_key = (
         cfg.protocol,
@@ -148,6 +196,7 @@ def resolve_memo_vault_candidate_config(
         context_tokens=int(cfg.context_tokens),
         max_output_tokens=int(cfg.max_output_tokens),
         extra=extra,
+        json_object=json_object,
         cache_key=cache_key,
     )
 
@@ -177,14 +226,15 @@ def get_memo_vault_candidate_llm_client(
         sdk_client = getattr(client, "_client", None)
         if sdk_client is not None and hasattr(sdk_client, "with_options"):
             setattr(client, "_client", sdk_client.with_options(max_retries=cfg.max_retries))
+        if cfg.json_object:
+            client = _JSONObjectCandidateClient(client)
         if resolved.observability.enabled:
             client = UsageRecordingClient(client)
-        _memo_vault_candidate_client = _LoggingLLMClient(client)
+        _memo_vault_candidate_client = client
         _memo_vault_candidate_client_key = cfg.cache_key
         logger.info(
             "memo_vault_candidate_llm_client_built",
             model=cfg.model,
-            base_url=cfg.base_url,
         )
     return _memo_vault_candidate_client
 
