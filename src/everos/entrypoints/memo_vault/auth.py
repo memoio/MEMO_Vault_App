@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import sqlite3
+import stat
 import time
 from collections import defaultdict, deque
 from pathlib import Path
@@ -24,7 +25,8 @@ from everos.component.utils.datetime import get_utc_now
 
 from . import contract_payment
 from .binance_web3_client import BinanceWeb3PaymentClient
-from .storage import VaultStore
+from .storage import IdentityConflictError, VaultStore
+from .wallet_verify import WalletSignatureError, verify_wallet_signature
 
 COOKIE = "memo_vault_owner"
 SESSION_TTL_SECONDS = 24 * 3600
@@ -39,6 +41,9 @@ PUBLIC_AUTH_PATHS = frozenset(
     {
         "/api/v1/auth/session",
         "/api/v1/auth/register",
+        "/api/v1/auth/handoff/exchange",
+        "/api/v1/auth/wallet/challenge",
+        "/api/v1/auth/wallet/verify",
         "/api/v1/auth/agent-id/lookup",
         "/api/v1/auth/agent-id/check",
         "/api/v1/auth/agent-id/quick-register",
@@ -75,6 +80,30 @@ class RegistrationPaymentRequest(BaseModel):
 
 class RegistrationCompleteRequest(RegistrationPaymentRequest):
     tx_hash: str = Field(pattern=r"^0x[a-fA-F0-9]{64}$")
+
+
+class HandoffExchangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(min_length=8, max_length=256)
+    flow: str = Field(default="plugin_vault_login", min_length=1, max_length=64)
+
+
+class WalletChallengeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    wallet_address: str = Field(pattern=r"^0x[a-fA-F0-9]{40}$")
+
+
+class WalletVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    wallet_address: str = Field(pattern=r"^0x[a-fA-F0-9]{40}$")
+    nonce: str = Field(min_length=16, max_length=128)
+    signature: str = Field(pattern=r"^0x[a-fA-F0-9]{130}$")
+
+
+class PluginTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    auth_env: str = Field(default="", max_length=128)
+    external_uid: str = Field(default="", max_length=255)
 
 
 async def lookup_agent_id(name: str) -> bool:
@@ -126,15 +155,21 @@ class OwnerSecurity:
         data_dir.mkdir(parents=True, exist_ok=True)
         # Internal server-side secret for CSRF HMAC and encrypted grant credential storage.
         self.bootstrap_path = data_dir / "owner-bootstrap.token"
+        nofollow = getattr(os, "O_NOFOLLOW", 0)
         try:
             fd = os.open(
                 self.bootstrap_path,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow,
                 0o600,
             )
         except FileExistsError:
-            fd = os.open(self.bootstrap_path, os.O_RDONLY | os.O_NOFOLLOW)
+            info = self.bootstrap_path.lstat()
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("Invalid internal server secret") from None
+            fd = os.open(self.bootstrap_path, os.O_RDONLY | nofollow)
             with os.fdopen(fd) as stream:
+                if not os.path.samestat(info, os.fstat(stream.fileno())):
+                    raise ValueError("Invalid internal server secret") from None
                 self.secret = stream.read().strip()
             if not self.secret.startswith("mvo_") or len(self.secret) < 40:
                 raise ValueError("Invalid internal server secret") from None
@@ -266,6 +301,7 @@ class OwnerSecurity:
                 "authenticated": True,
                 "csrf_token": self.csrf(cookie),
                 "memo_agent_claim": self.store.get_memo_agent_claim(user["id"]),
+                "identities": self.store.get_user_identities(user["id"]),
                 "user": {
                     "id": user["id"],
                     "email": user["email"],
@@ -317,7 +353,13 @@ class OwnerMiddleware(BaseHTTPMiddleware):
             expected_user = request.headers.get("x-vault-user")
             if expected_user and expected_user != user["id"]:
                 return JSONResponse(
-                    {"detail": "Account changed; reload session"}, status_code=401
+                    {
+                        "detail": {
+                            "code": "ACCOUNT_CHANGED",
+                            "message": "Account changed; reload session",
+                        }
+                    },
+                    status_code=401,
                 )
             from .tenancy import manager
 
@@ -336,9 +378,31 @@ def install_owner_security(app: FastAPI) -> None:
         user = security.current_user(request)
         if user is None:
             raise HTTPException(401, detail="Authentication required")
+        auth_env = ""
+        external_uid = ""
+        raw_body = await request.body()
+        if raw_body.strip():
+            try:
+                parsed = PluginTokenRequest.model_validate_json(raw_body)
+            except Exception as exc:
+                raise HTTPException(422, detail="Invalid plugin token metadata") from exc
+            auth_env = parsed.auth_env
+            external_uid = parsed.external_uid
         token = "mvp_" + secrets.token_urlsafe(32)
-        security.store.issue_plugin_token(user["id"], security._hash_cookie(token))
-        return JSONResponse({"token": token}, headers={"Cache-Control": "no-store"})
+        security.store.issue_plugin_token(
+            user["id"],
+            security._hash_cookie(token),
+            auth_env=auth_env,
+            external_uid=external_uid,
+        )
+        return JSONResponse(
+            {
+                "token": token,
+                "user": user,
+                "identities": security.store.get_user_identities(user["id"]),
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.delete("/api/v1/auth/plugin-token")
     async def delete_plugin_token(request: Request):
@@ -359,18 +423,285 @@ def install_owner_security(app: FastAPI) -> None:
             )
         user = security.current_user(request)
         authenticated = security.demo_access or user is not None
+        payload: dict[str, object] = {
+            "authenticated": authenticated,
+            "csrf_token": security.csrf(request.cookies.get(COOKIE, ""))
+            if authenticated
+            else None,
+            "user": user,
+            "memo_agent_claim": security.store.get_memo_agent_claim(user["id"])
+            if user
+            else None,
+        }
+        if user is not None:
+            payload["identities"] = security.store.get_user_identities(user["id"])
+        return JSONResponse(
+            payload,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    def _resolve_request_origin(request: Request, *, prefer_env: bool = False) -> str:
+        if prefer_env:
+            configured = os.environ.get("MEMO_VAULT_HANDOFF_ORIGIN", "").strip()
+            if configured:
+                parts = urlsplit(configured)
+                if parts.scheme and parts.netloc:
+                    return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+        origin_header = (request.headers.get("origin") or "").strip()
+        if origin_header:
+            parts = urlsplit(origin_header)
+            if parts.scheme and parts.netloc:
+                return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+        return f"{request.url.scheme.lower()}://{request.url.netloc.lower()}"
+
+    def _clear_previous_session_cookie(security: OwnerSecurity, request: Request) -> None:
+        prev_cookie = request.cookies.get(COOKIE, "")
+        if prev_cookie:
+            security.store.delete_auth_session(security._hash_cookie(prev_cookie))
+
+    @app.post("/api/v1/auth/handoff/exchange")
+    async def exchange_handoff(body: HandoffExchangeRequest, request: Request):
+        security = getattr(request.app.state, "owner_security", None)
+        if security is None or not security.origin_allowed(request):
+            return JSONResponse(
+                {"detail": {"code": "ACCESS_DENIED", "message": "Access denied."}},
+                status_code=403,
+            )
+        if not security._check_rate_limit(request):
+            return JSONResponse(
+                {"detail": {"code": "RATE_LIMITED", "message": "请求过于频繁，请稍后再试。"}},
+                status_code=429,
+            )
+        exchange_url = os.environ.get("MEMO_VAULT_DATABE_HANDOFF_EXCHANGE_URL", "").strip()
+        shared_secret = os.environ.get("MEMO_VAULT_DATABE_HANDOFF_SECRET", "").strip()
+        if not exchange_url or not shared_secret:
+            return JSONResponse(
+                {
+                    "detail": {
+                        "code": "HANDOFF_NOT_CONFIGURED",
+                        "message": "登录交接服务尚未配置，请使用网页账号密码或钱包签名登录。",
+                    }
+                },
+                status_code=503,
+            )
+        target_origin = _resolve_request_origin(request, prefer_env=True)
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                upstream = await client.post(
+                    exchange_url,
+                    json={
+                        "code": body.code.strip(),
+                        "target_origin": target_origin,
+                        "flow": body.flow.strip(),
+                    },
+                    headers={"X-Vault-Handoff-Secret": shared_secret},
+                )
+        except httpx.HTTPError:
+            return JSONResponse(
+                {
+                    "detail": {
+                        "code": "HANDOFF_UPSTREAM_UNAVAILABLE",
+                        "message": "认证服务暂不可用，请稍后重试。",
+                    }
+                },
+                status_code=503,
+            )
+
+        upstream_json = None
+        try:
+            upstream_json = upstream.json()
+        except ValueError:
+            upstream_json = None
+
+        if upstream.status_code >= 400 or not isinstance(upstream_json, dict) or not upstream_json.get("success"):
+            err_code = str(
+                (upstream_json or {}).get("error_code")
+                or "HANDOFF_EXCHANGE_FAILED"
+            )
+            err_msg = str(
+                (upstream_json or {}).get("error")
+                or "登录码无效或已过期，请从插件重新发起登录。"
+            )
+            status_map = {
+                "HANDOFF_CODE_INVALID": 401,
+                "HANDOFF_ORIGIN_MISMATCH": 403,
+                "HANDOFF_CODE_USED": 409,
+                "HANDOFF_CODE_EXPIRED": 410,
+                "HANDOFF_NOT_CONFIGURED": 503,
+            }
+            resp_status = status_map.get(err_code, upstream.status_code if 400 <= upstream.status_code < 500 else 502)
+            return JSONResponse(
+                {"detail": {"code": err_code, "message": err_msg}},
+                status_code=resp_status,
+                headers={"Cache-Control": "no-store"},
+            )
+
+        data = upstream_json.get("data") if isinstance(upstream_json.get("data"), dict) else {}
+        uid = str(data.get("uid", "")).strip()
+        if not uid:
+            return JSONResponse(
+                {"detail": {"code": "HANDOFF_INVALID_IDENTITY", "message": "认证服务返回了空的账号标识。"}},
+                status_code=502,
+            )
+
+        _clear_previous_session_cookie(security, request)
+        try:
+            user = security.store.resolve_or_create_external_user(
+                auth_env=str(data.get("auth_env", "")),
+                external_uid=uid,
+                verified_wallet=str(data.get("verified_wallet", "")),
+                verified_email=str(data.get("verified_email", "")),
+                display_name=str(data.get("display_name", "")),
+            )
+        except IdentityConflictError as exc:
+            return JSONResponse(
+                {
+                    "detail": {
+                        "code": "IDENTITY_SPACE_CONFLICT",
+                        "message": "已验证身份对应多个历史 Vault 空间，为保留原数据已暂停自动关联，请联系管理员核实。",
+                        "user_ids": exc.user_ids,
+                    }
+                },
+                status_code=409,
+                headers={"Cache-Control": "no-store"},
+            )
+        security.store.touch_email_user_login(user["id"], get_utc_now().isoformat())
+        return security.issue_session_response(request, user, status_code=200)
+
+    @app.post("/api/v1/auth/wallet/challenge")
+    async def wallet_challenge(body: WalletChallengeRequest, request: Request):
+        security = getattr(request.app.state, "owner_security", None)
+        if security is None or not security.origin_allowed(request):
+            return JSONResponse(
+                {"detail": {"code": "ACCESS_DENIED", "message": "Access denied."}},
+                status_code=403,
+            )
+        if not security._check_rate_limit(request):
+            return JSONResponse(
+                {"detail": {"code": "RATE_LIMITED", "message": "请求过于频繁，请稍后再试。"}},
+                status_code=429,
+            )
+        wallet_address = body.wallet_address.strip().lower()
+        origin = _resolve_request_origin(request)
+        nonce = secrets.token_hex(32)
+        now_dt = get_utc_now()
+        now_ts = now_dt.timestamp()
+        ttl_seconds = 300
+        expires_at = now_ts + ttl_seconds
+        message = (
+            "MEMO Vault Sign-In\n"
+            f"Origin: {origin}\n"
+            f"Wallet: {wallet_address}\n"
+            f"Nonce: {nonce}\n"
+            f"Issued At: {now_dt.isoformat()}\n"
+            f"Expires In: {ttl_seconds}s"
+        )
+        security.store.create_wallet_challenge(
+            nonce=nonce,
+            wallet_address=wallet_address,
+            origin=origin,
+            message=message,
+            expires_at=expires_at,
+            created_at=now_dt.isoformat(),
+            now_ts=now_ts,
+        )
         return JSONResponse(
             {
-                "authenticated": authenticated,
-                "csrf_token": security.csrf(request.cookies.get(COOKIE, ""))
-                if authenticated
-                else None,
-                "user": user,
-                "memo_agent_claim": security.store.get_memo_agent_claim(user["id"])
-                if user else None,
+                "nonce": nonce,
+                "wallet_address": wallet_address,
+                "origin": origin,
+                "message": message,
+                "expires_in": ttl_seconds,
             },
             headers={"Cache-Control": "no-store"},
         )
+
+    @app.post("/api/v1/auth/wallet/verify")
+    async def wallet_verify(body: WalletVerifyRequest, request: Request):
+        security = getattr(request.app.state, "owner_security", None)
+        if security is None or not security.origin_allowed(request):
+            return JSONResponse(
+                {"detail": {"code": "ACCESS_DENIED", "message": "Access denied."}},
+                status_code=403,
+            )
+        if not security._check_rate_limit(request):
+            return JSONResponse(
+                {"detail": {"code": "RATE_LIMITED", "message": "请求过于频繁，请稍后再试。"}},
+                status_code=429,
+            )
+        wallet_address = body.wallet_address.strip().lower()
+        origin = _resolve_request_origin(request)
+        now_ts = get_utc_now().timestamp()
+        challenge = security.store.get_wallet_challenge(body.nonce)
+        if challenge is None:
+            return JSONResponse(
+                {"detail": {"code": "WALLET_CHALLENGE_INVALID", "message": "签名挑战不存在或已失效，请重新发起签名。"}},
+                status_code=401,
+                headers={"Cache-Control": "no-store"},
+            )
+        if challenge["consumed_at"] is not None:
+            return JSONResponse(
+                {"detail": {"code": "WALLET_CHALLENGE_USED", "message": "该签名挑战已被使用，请重新发起签名。"}},
+                status_code=409,
+                headers={"Cache-Control": "no-store"},
+            )
+        if float(challenge["expires_at"]) <= now_ts:
+            return JSONResponse(
+                {"detail": {"code": "WALLET_CHALLENGE_EXPIRED", "message": "签名挑战已过期，请重新发起签名。"}},
+                status_code=410,
+                headers={"Cache-Control": "no-store"},
+            )
+        if str(challenge["wallet_address"]).lower() != wallet_address or str(challenge["origin"]) != origin:
+            return JSONResponse(
+                {"detail": {"code": "WALLET_CHALLENGE_MISMATCH", "message": "钱包地址或站点域名与签名挑战不匹配。"}},
+                status_code=403,
+                headers={"Cache-Control": "no-store"},
+            )
+        try:
+            recovered = await verify_wallet_signature(str(challenge["message"]), body.signature)
+        except WalletSignatureError:
+            return JSONResponse(
+                {"detail": {"code": "WALLET_SIGNATURE_INVALID", "message": "钱包签名验证失败。"}},
+                status_code=401,
+                headers={"Cache-Control": "no-store"},
+            )
+        if recovered.lower() != wallet_address:
+            return JSONResponse(
+                {"detail": {"code": "WALLET_SIGNATURE_INVALID", "message": "签名地址与所选钱包不一致。"}},
+                status_code=401,
+                headers={"Cache-Control": "no-store"},
+            )
+        if not security.store.consume_wallet_challenge(
+            nonce=body.nonce,
+            wallet_address=wallet_address,
+            origin=origin,
+            now_ts=now_ts,
+        ):
+            return JSONResponse(
+                {"detail": {"code": "WALLET_CHALLENGE_USED", "message": "该签名挑战已被消费，请重新发起签名。"}},
+                status_code=409,
+                headers={"Cache-Control": "no-store"},
+            )
+
+        _clear_previous_session_cookie(security, request)
+        try:
+            user = security.store.resolve_or_create_external_user(
+                verified_wallet=wallet_address,
+            )
+        except IdentityConflictError as exc:
+            return JSONResponse(
+                {
+                    "detail": {
+                        "code": "IDENTITY_SPACE_CONFLICT",
+                        "message": "该钱包与已有账号存在空间归属冲突，已保留原数据并暂停自动关联，请联系管理员核实。",
+                        "user_ids": exc.user_ids,
+                    }
+                },
+                status_code=409,
+                headers={"Cache-Control": "no-store"},
+            )
+        security.store.touch_email_user_login(user["id"], get_utc_now().isoformat())
+        return security.issue_session_response(request, user, status_code=200)
 
     async def precheck_agent_id(
         body: AgentIdLookupRequest, request: Request

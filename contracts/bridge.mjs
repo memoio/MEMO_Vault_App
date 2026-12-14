@@ -1,14 +1,18 @@
-import { JsonRpcProvider, Wallet, Interface, Contract, randomBytes, hexlify, getAddress } from "ethers";
+import { JsonRpcProvider, Wallet, Interface, Contract, randomBytes, hexlify, getAddress, verifyMessage } from "ethers";
 import { verifyReceipt } from "./verify-receipt.mjs";
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
 let provider;
 try {
   const args = JSON.parse(input);
-  provider = new JsonRpcProvider(args.rpc);
-  if (BigInt(await provider.send("eth_chainId", [])) !== BigInt(args.chainId)) throw Error("Wrong chain");
   let result;
-  if (args.action === "quote") {
+  if (args.action === "verifyMessage") {
+    const address = verifyMessage(String(args.message ?? ""), String(args.signature ?? ""));
+    result = { address };
+  } else {
+    provider = new JsonRpcProvider(args.rpc);
+    if (BigInt(await provider.send("eth_chainId", [])) !== BigInt(args.chainId)) throw Error("Wrong chain");
+    if (args.action === "quote") {
     const name = args.kind === "pack" ? "MemoVaultPayment" : "MemoVaultRegistration";
     const abi = new Interface([
       "function fee() view returns(uint256)", "function token() view returns(address)",
@@ -44,6 +48,7 @@ try {
   } else if (args.action === "verify") {
     result = await verifyReceipt(provider, args.txHash, args.expected);
   } else throw Error("Unknown action");
+  }
   process.stdout.write(JSON.stringify(result));
 } catch (error) {
   process.stderr.write(error.message + "\n");

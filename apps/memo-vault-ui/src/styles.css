@@ -1043,6 +1043,28 @@ button:disabled { opacity: .48; cursor: not-allowed; }
   font-size: 15px;
   font-weight: 650;
 }
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 600;
+}
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: #e2e8f0;
+}
+.auth-wallet-btn {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 11px;
+  font-size: 14px;
+  font-weight: 600;
+}
 .auth-aux-row {
   display: flex;
   align-items: center;

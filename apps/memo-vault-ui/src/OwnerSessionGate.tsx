@@ -1,14 +1,31 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
 } from "react";
 import { LanguageSwitch, localizeServerText, useI18n, type Locale } from "./i18n";
-import { ownerFetch, setOwnerCsrf } from "./ownerSession";
+import {
+  broadcastOwnerSessionChange,
+  ownerFetch,
+  setOwnerCsrf,
+  subscribeOwnerSessionChange,
+} from "./ownerSession";
 import memoLogoBlue from "./assets/memo-logo-blue.png";
+
+interface Eip1193Provider {
+  request(args: { method: string; params?: unknown[] }): Promise<unknown>;
+}
+
+type HandoffExchangeOutcome =
+  | { ok: true; payload: { csrf_token?: string | null; user?: AuthUser | null } }
+  | { ok: false; message: string };
+
+let activeHandoffExchange: Promise<HandoffExchangeOutcome> | null = null;
 
 export type AuthUser = {
   id: string;
@@ -145,11 +162,113 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
   const [forgotHint, setForgotHint] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [walletBusy, setWalletBusy] = useState(false);
+  const userIdRef = useRef("");
+  userIdRef.current = user?.id ?? "";
+
+  const applyAuthenticatedSession = useCallback((payload: { csrf_token?: string | null; user?: AuthUser | null }) => {
+    const nextUser = payload?.user ?? null;
+    const nextUserId = nextUser?.id ?? "";
+    setOwnerCsrf(payload?.csrf_token ?? "", nextUserId);
+    setUser(nextUser);
+    setReady(true);
+    broadcastOwnerSessionChange(nextUserId);
+  }, []);
+
+  const syncSessionState = useCallback(async () => {
+    try {
+      const response = await fetch("/api/v1/auth/session", {
+        credentials: "same-origin",
+      });
+      if (!response.ok) return;
+      const session = await response.json();
+      const nextUser: AuthUser | null = session.user ?? null;
+      const isAuthed = session.authenticated === true;
+      setOwnerCsrf(session.csrf_token ?? "", nextUser?.id ?? "");
+      setUser(nextUser);
+      setReady(isAuthed);
+    } catch {
+      // ignore transient poll failure
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
+    const url = new URL(window.location.href);
+    const isHandoffRoute =
+      url.pathname === "/auth/handoff" || url.searchParams.has("handoff_code");
+    const handoffCode = (
+      url.searchParams.get("handoff_code") ||
+      (url.pathname === "/auth/handoff" ? url.searchParams.get("code") : "") ||
+      ""
+    ).trim();
+    const handoffFlow = (
+      url.searchParams.get("handoff_flow") ||
+      url.searchParams.get("flow") ||
+      "plugin_vault_login"
+    ).trim();
+
+    if (isHandoffRoute && !activeHandoffExchange) {
+      url.searchParams.delete("handoff_code");
+      url.searchParams.delete("handoff_flow");
+      url.searchParams.delete("code");
+      url.searchParams.delete("flow");
+      const cleanPath = url.pathname === "/auth/handoff" ? "/" : url.pathname;
+      const cleanSearch = url.searchParams.toString();
+      window.history.replaceState({}, "", cleanSearch ? `${cleanPath}?${cleanSearch}` : cleanPath);
+
+      activeHandoffExchange = (async (): Promise<HandoffExchangeOutcome> => {
+        if (!handoffCode) {
+          return {
+            ok: false,
+            message: tr("缺少一次性登录码，请从插件重新发起登录。", "Missing handoff login code. Please retry from MEMO Plugins."),
+          };
+        }
+        try {
+          const resp = await fetch("/api/v1/auth/handoff/exchange", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({ code: handoffCode, flow: handoffFlow }),
+          });
+          const payload = await resp.json().catch(() => null);
+          if (!resp.ok || payload?.authenticated !== true) {
+            return {
+              ok: false,
+              message: extractErrorMessage(
+                payload,
+                tr("登录交接失败或已过期，请从插件重试或使用下方方式登录。", "Handoff sign-in failed or expired. Please retry from the plugin or sign in below."),
+                locale,
+              ),
+            };
+          }
+          return { ok: true, payload };
+        } catch {
+          return {
+            ok: false,
+            message: tr("无法连接到 Vault API，请确认后端服务已启动。", "Unable to reach Vault API. Please ensure the backend service is running."),
+          };
+        }
+      })();
+    }
+
+    const handoffPromise = activeHandoffExchange;
+
     void (async () => {
       try {
+        if (handoffPromise) {
+          const outcome = await handoffPromise;
+          if (!active) return;
+          if (activeHandoffExchange === handoffPromise) {
+            activeHandoffExchange = null;
+          }
+          if (!outcome.ok) {
+            throw new Error(outcome.message);
+          }
+          applyAuthenticatedSession(outcome.payload);
+          return;
+        }
+
         const response = await fetch("/api/v1/auth/session", {
           credentials: "same-origin",
         });
@@ -159,13 +278,18 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
         setOwnerCsrf(session.csrf_token ?? "", session.user?.id ?? "");
         setUser(session.user ?? null);
         setReady(session.authenticated === true);
-      } catch {
+      } catch (reason) {
         if (active) {
+          setOwnerCsrf("", "");
+          setUser(null);
+          setReady(false);
           setError(
-            tr(
-              "无法连接到 Vault API，请确认后端服务已启动。",
-              "Unable to reach Vault API. Please ensure the backend service is running.",
-            ),
+            (isHandoffRoute || Boolean(handoffPromise)) && reason instanceof Error
+              ? localizeServerText(reason.message, locale)
+              : tr(
+                  "无法连接到 Vault API，请确认后端服务已启动。",
+                  "Unable to reach Vault API. Please ensure the backend service is running.",
+                ),
           );
         }
       } finally {
@@ -174,16 +298,30 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
     })();
 
     const expire = () => {
-      setReady(false);
+      setOwnerCsrf("", "");
       setUser(null);
-      setOwnerCsrf("");
+      setReady(false);
+      void syncSessionState();
+    };
+    const unsubscribeSync = subscribeOwnerSessionChange((nextUserId) => {
+      if (nextUserId !== userIdRef.current) {
+        void syncSessionState();
+      }
+    });
+    const onFocus = () => {
+      if (userIdRef.current) {
+        void syncSessionState();
+      }
     };
     window.addEventListener("vault-session-expired", expire);
+    window.addEventListener("focus", onFocus);
     return () => {
       active = false;
+      unsubscribeSync();
       window.removeEventListener("vault-session-expired", expire);
+      window.removeEventListener("focus", onFocus);
     };
-  }, []);
+  }, [applyAuthenticatedSession, syncSessionState]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -224,11 +362,9 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
           ),
         );
       }
-      setOwnerCsrf(payload?.csrf_token ?? "", payload?.user?.id ?? "");
-      setUser(payload?.user ?? null);
+      applyAuthenticatedSession(payload);
       setPassword("");
       setConfirmPassword("");
-      setReady(true);
     } catch (reason) {
       setError(
         reason instanceof Error
@@ -249,6 +385,78 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
     setOwnerCsrf("");
     setUser(null);
     setReady(false);
+    broadcastOwnerSessionChange("");
+  }
+
+  async function handleWalletSignIn() {
+    setError("");
+    const ethereum = (window as Window & { ethereum?: Eip1193Provider }).ethereum;
+    if (!ethereum || typeof ethereum.request !== "function") {
+      setError(
+        tr(
+          "未检测到浏览器钱包扩展（如 MetaMask / Binance Wallet），请先安装并连接钱包。",
+          "No browser wallet extension detected (e.g. MetaMask / Binance Wallet). Please install and connect one first.",
+        ),
+      );
+      return;
+    }
+    setWalletBusy(true);
+    try {
+      const accounts = (await ethereum.request({ method: "eth_requestAccounts" })) as string[];
+      const walletAddress = Array.isArray(accounts) && accounts[0] ? String(accounts[0]).trim() : "";
+      if (!/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) {
+        throw new Error(tr("未能获取到有效的钱包地址。", "Failed to obtain a valid wallet address."));
+      }
+      const chResp = await fetch("/api/v1/auth/wallet/challenge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ wallet_address: walletAddress }),
+      });
+      const chPayload = await chResp.json().catch(() => null);
+      if (!chResp.ok || !chPayload?.nonce || !chPayload?.message) {
+        throw new Error(
+          extractErrorMessage(chPayload, tr("获取钱包签名挑战失败。", "Failed to request wallet challenge."), locale),
+        );
+      }
+      const signature = (await ethereum.request({
+        method: "personal_sign",
+        params: [String(chPayload.message), walletAddress],
+      })) as string;
+      if (typeof signature !== "string" || !/^0x[a-fA-F0-9]{130}$/.test(signature.trim())) {
+        throw new Error(tr("钱包签名格式无效。", "Invalid wallet signature format."));
+      }
+      const verifyResp = await fetch("/api/v1/auth/wallet/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          wallet_address: walletAddress,
+          nonce: String(chPayload.nonce),
+          signature: signature.trim(),
+        }),
+      });
+      const verifyPayload = await verifyResp.json().catch(() => null);
+      if (!verifyResp.ok || verifyPayload?.authenticated !== true) {
+        throw new Error(
+          extractErrorMessage(verifyPayload, tr("钱包签名登录失败。", "Wallet sign-in failed."), locale),
+        );
+      }
+      applyAuthenticatedSession(verifyPayload);
+    } catch (reason) {
+      const maybeCode = (reason as { code?: unknown })?.code;
+      if (maybeCode === 4001) {
+        setError(tr("已取消钱包签名。", "Wallet signature request was cancelled."));
+      } else {
+        setError(
+          reason instanceof Error
+            ? localizeServerText(reason.message, locale)
+            : tr("钱包签名登录失败，请重试。", "Wallet sign-in failed. Please try again."),
+        );
+      }
+    } finally {
+      setWalletBusy(false);
+    }
   }
 
   async function handleAgentIdCheck(event: FormEvent<HTMLFormElement>) {
@@ -329,10 +537,8 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
           ),
         );
       }
-      setOwnerCsrf(payload?.csrf_token ?? "", payload?.user?.id ?? "");
-      setUser(payload?.user ?? null);
+      applyAuthenticatedSession(payload);
       setAgentIdPassword("");
-      setReady(true);
     } catch (reason) {
       setAgentIdStatus(
         reason instanceof Error
@@ -372,10 +578,8 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
           ),
         );
       }
-      setOwnerCsrf(payload?.csrf_token ?? "", payload?.user?.id ?? "");
-      setUser(payload?.user ?? null);
+      applyAuthenticatedSession(payload);
       setAgentIdPassword("");
-      setReady(true);
     } catch (reason) {
       setAgentIdStatus(
         reason instanceof Error
@@ -718,6 +922,24 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
                     ? tr("注册并进入 Vault", "Sign Up & Enter Vault")
                     : tr("登录", "Sign In")}
               </button>
+
+              {mode === "login" && (
+                <>
+                  <div className="auth-divider" aria-hidden="true">
+                    <span>{tr("或", "OR")}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary-button auth-wallet-btn"
+                    disabled={busy || walletBusy}
+                    onClick={() => void handleWalletSignIn()}
+                  >
+                    {walletBusy
+                      ? tr("正在签名验证…", "Verifying wallet signature…")
+                      : tr("使用钱包签名登录", "Sign in with Wallet")}
+                  </button>
+                </>
+              )}
 
               {mode === "login" && (
                 <div className="auth-aux-row">
