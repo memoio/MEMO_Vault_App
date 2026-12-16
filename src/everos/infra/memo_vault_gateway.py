@@ -936,6 +936,14 @@ class GatewayRepository:
         }
         return mapping.get(raw_status, ("pending", "待支付"))
 
+    @staticmethod
+    def _is_real_payment(row: sqlite3.Row) -> bool:
+        return (
+            not row["is_sandbox"]
+            and row["status"] in ("delivered", "bound", "settled")
+            and bool(str(row["tx_hash"] or "").strip())
+        )
+
     def list_usage_orders_and_identities(
         self,
         *,
@@ -977,14 +985,18 @@ class GatewayRepository:
             delivered_orders = sum(
                 1 for r in all_orders if r["status"] in ("delivered", "bound")
             )
+            paid_orders = 0
+            revenue_by_currency: dict[str, float] = {}
+            for row in all_orders:
+                if not self._is_real_payment(row):
+                    continue
+                paid_orders += 1
+                currency = str(row["currency"] or default_currency).strip().upper()
+                amount = float(row["amount_usdc"] or 0.0)
+                previous_amount = revenue_by_currency.get(currency, 0.0)
+                revenue_by_currency[currency] = previous_amount + amount
             total_revenue = round(
-                sum(
-                    float(r["amount_usdc"] or 0.0)
-                    for r in all_orders
-                    if r["status"] in ("delivered", "bound", "settled")
-                    and str(r["tx_hash"] or "").strip()
-                ),
-                6,
+                revenue_by_currency.get(default_currency.upper(), 0.0), 6
             )
             verified_wallets_set = {
                 str(r["payer_wallet"]).strip().lower()
@@ -1090,9 +1102,7 @@ class GatewayRepository:
                 except ValueError:
                     pass
             amt = round(float(r["amount_usdc"] or 0.0), 6)
-            has_paid = norm_status in ("delivered", "settled") and bool(
-                str(r["tx_hash"] or "").strip()
-            )
+            has_paid = self._is_real_payment(r)
             orders_out.append(
                 {
                     "order_id": str(r["id"]),
@@ -1124,7 +1134,12 @@ class GatewayRepository:
             "stats": {
                 "total_orders": total_orders,
                 "delivered_orders": delivered_orders,
+                "paid_orders": paid_orders,
                 "total_revenue": total_revenue,
+                "revenue_by_currency": {
+                    currency: round(amount, 6)
+                    for currency, amount in revenue_by_currency.items()
+                },
                 "verified_wallets": len(verified_wallets_set),
                 "currency": default_currency,
             },

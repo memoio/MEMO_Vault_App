@@ -103,11 +103,11 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
     pricePerCall == null
       ? tr("价格暂不可用", "Pricing unavailable")
       : formatServicePrice(pricePerCall, currency);
-  const sandboxMode = pricing?.sandbox_mode ?? false;
   const stats = data?.stats ?? {
     total_orders: 0,
     delivered_orders: 0,
-    total_revenue: 0,
+    paid_orders: 0,
+    revenue_by_currency: {},
     verified_wallets: 0,
     currency,
   };
@@ -137,14 +137,18 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
           <strong className="billing-kpi-value">{stats.delivered_orders.toLocaleString()}</strong>
         </div>
         <div className="billing-kpi-card billing-kpi-accent">
-          <span className="billing-kpi-label">
-            {sandboxMode
-              ? tr("已收服务费（模拟）", "Service Fees Collected (Sim)")
-              : tr("已收服务费", "Service Fees Collected")}
-          </span>
+          <span className="billing-kpi-label">{tr("真实收款金额", "Real Payments Collected")}</span>
           <strong className="billing-kpi-value">
-            {formatServicePrice(stats.total_revenue, stats.currency || currency)}
+            {stats.revenue_by_currency
+              ? Object.entries(stats.revenue_by_currency)
+                  .sort(([left], [right]) => left.localeCompare(right))
+                  .map(([unit, amount]) => formatServicePrice(amount, unit))
+                  .join(" / ") || formatServicePrice(0, stats.currency || currency)
+              : "—"}
           </strong>
+          <small className="billing-kpi-sub">
+            {tr("真实支付笔数", "Real Payments")}{" · "}{stats.paid_orders?.toLocaleString() ?? "—"}
+          </small>
         </div>
         <div className="billing-kpi-card">
           <span className="billing-kpi-label">{tr("剩余免费调用次数", "Remaining Free Calls")}</span>
@@ -442,6 +446,9 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
                       <span className={`billing-status-badge ${ord.status}`}>
                         {formatOrderStatusLabel(ord.status, ord.status_label, locale)}
                       </span>
+                      {ord.is_sandbox && (
+                        <small className="usage-order-sub">{tr("模拟订单", "Simulated Order")}</small>
+                      )}
                     </td>
                     <td>
                       <button
@@ -506,6 +513,9 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
                 <span className={`billing-status-badge ${selectedOrder.status}`}>
                   {formatOrderStatusLabel(selectedOrder.status, selectedOrder.status_label, locale)}
                 </span>
+                {selectedOrder.is_sandbox && (
+                  <small className="usage-order-sub">{tr("模拟订单", "Simulated Order")}</small>
+                )}
               </span>
               <span>{tr("时间", "Time")}</span>
               <span>{formatDateTime(selectedOrder.created_at, dateLocale)}</span>

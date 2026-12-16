@@ -956,7 +956,7 @@ async def execute_x402_sim_order(body: SimX402ExecuteRequest, request: Request):
                             "operation": op,
                             "delivered_count": len(selected),
                             "amount": float(updated.get("amount_usdc") or 0.0),
-                            "net_amount": float(updated.get("amount_usdc") or 0.0),
+                            "net_amount": 0.0,
                             "currency": str(updated.get("currency") or "USDT"),
                             "status": norm_st,
                             "status_label": st_label,
@@ -973,7 +973,6 @@ async def execute_x402_sim_order(body: SimX402ExecuteRequest, request: Request):
 
     norm_st, st_label = repo.canonical_order_status(str(updated.get("status", "pending")))
     amt = float(updated.get("amount_usdc") or 0.0)
-    has_net = norm_st in ("delivered", "settled") and bool(str(updated.get("tx_hash") or "").strip())
     return {
         "data": {
             "order": {
@@ -984,7 +983,7 @@ async def execute_x402_sim_order(body: SimX402ExecuteRequest, request: Request):
                 "operation": str(updated.get("operation") or "build_context"),
                 "delivered_count": int(updated.get("delivered_count") or 0),
                 "amount": amt,
-                "net_amount": amt if has_net else 0.0,
+                "net_amount": 0.0,
                 "currency": str(updated.get("currency") or "USDT"),
                 "status": norm_st,
                 "status_label": st_label,

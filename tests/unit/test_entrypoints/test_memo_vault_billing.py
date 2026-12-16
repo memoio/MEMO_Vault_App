@@ -20,6 +20,7 @@ from everos.entrypoints.memo_vault.qr_svg import (
 )
 from everos.entrypoints.memo_vault.routes import billing, exports, grants
 from everos.entrypoints.memo_vault.storage import VaultStore
+from everos.infra.memo_vault_gateway import GatewayRepository
 from tests.unit.test_entrypoints.test_api.test_routes.test_memo_vault_exports import (
     FakeAdapter,
     _seed_confirmed,
@@ -1083,6 +1084,7 @@ async def test_per_call_pricing_usage_orders_identities_and_x402_simulation(
             )
         ).json()["data"]
         assert r_retry["order"]["status"] == "settled"
+        assert r_retry["order"]["net_amount"] == 0
         assert r_retry["order"]["status_label"] == "待重试"
 
         r_ok = (
@@ -1093,6 +1095,7 @@ async def test_per_call_pricing_usage_orders_identities_and_x402_simulation(
             )
         ).json()["data"]
         assert r_ok["order"]["status"] == "delivered"
+        assert r_ok["order"]["net_amount"] == 0
         assert r_ok["order"]["status_label"] == "已完成"
         assert r_ok["delivered_preview"]["delivered_count"] == 1
 
@@ -1121,7 +1124,9 @@ async def test_per_call_pricing_usage_orders_identities_and_x402_simulation(
         assert after_usage["stats"] == {
             "total_orders": 2,
             "delivered_orders": 1,
-            "total_revenue": 0.001,
+            "paid_orders": 0,
+            "total_revenue": 0.0,
+            "revenue_by_currency": {},
             "verified_wallets": 1,
             "currency": "USDT",
         }
@@ -1134,6 +1139,49 @@ async def test_per_call_pricing_usage_orders_identities_and_x402_simulation(
         ).json()["data"]
         assert len(only_done["orders"]) == 1
         assert only_done["orders"][0]["order_id"] == "VP-0001"
+
+
+def test_usage_orders_keep_simulations_out_of_real_payment_totals(tmp_path):
+    repo = GatewayRepository(tmp_path / "gateway.sqlite")
+    repo.initialize()
+    with repo.connect() as db:
+        db.executemany(
+            """INSERT INTO pack_payment_orders
+               (id, draft_id, payer_wallet, amount_usdc, currency, is_sandbox,
+                status, tx_hash, created_at)
+               VALUES (?, '', '', 0.001, 'USDT', ?, 'delivered', ?, ?)""",
+            [
+                ("VP-0009", 1, "0x" + "09" * 32, "2026-12-15T10:00:00Z"),
+                ("VP-0010", 1, "0x" + "10" * 32, "2026-12-15T10:01:00Z"),
+                ("VP-0012", 0, "0x" + "12" * 32, "2026-12-15T10:02:00Z"),
+            ],
+        )
+
+    result = repo.list_usage_orders_and_identities(status_filter="delivered")
+    assert result["stats"]["delivered_orders"] == 3
+    assert result["stats"]["paid_orders"] == 1
+    assert result["stats"]["total_revenue"] == 0.001
+    assert result["stats"]["revenue_by_currency"] == {"USDT": 0.001}
+    assert [row["net_amount"] for row in result["orders"]] == [0.001, 0, 0]
+    assert all(row["amount"] == 0.001 for row in result["orders"])
+    assert [(row["order_id"], row["is_sandbox"]) for row in result["orders"]] == [
+        ("VP-0012", False),
+        ("VP-0010", True),
+        ("VP-0009", True),
+    ]
+
+    with repo.connect() as db:
+        db.execute(
+            """INSERT INTO pack_payment_orders
+               (id, draft_id, payer_wallet, amount_usdc, currency, is_sandbox,
+                status, tx_hash, created_at)
+               VALUES ('VP-0013', '', '', 0.002, 'USDC', 0, 'settled', ?, ?)""",
+            ("0x" + "13" * 32, "2026-12-15T10:03:00Z"),
+        )
+    stats = repo.list_usage_orders_and_identities(page_size=1)["stats"]
+    assert stats["paid_orders"] == 2
+    assert stats["total_revenue"] == 0.001
+    assert stats["revenue_by_currency"] == {"USDT": 0.001, "USDC": 0.002}
 
 
 @pytest.mark.parametrize("receipt_currency", ["USDT", "USDC"])

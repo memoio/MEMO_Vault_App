@@ -323,7 +323,9 @@ export type UsageOrdersResponse = {
   stats: {
     total_orders: number;
     delivered_orders: number;
+    paid_orders: number;
     total_revenue: number;
+    revenue_by_currency: Record<string, number>;
     verified_wallets: number;
     currency: string;
   };
