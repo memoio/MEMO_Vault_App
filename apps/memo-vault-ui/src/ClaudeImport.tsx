@@ -3,7 +3,7 @@ import {
   claudeRequest, commitImport, extractImport, getImportStatus, type ClaudeContent, type ClaudeJob,
   type ImportBatch, type ImportPreview, type ProjectSpace,
 } from './api';
-import { useI18n } from './i18n';
+import { localizeProjectLabel, useI18n } from './i18n';
 import { useKnowledgeDeliveryPolling } from './useKnowledgeDeliveryPolling';
 
 const activeStates = new Set(['queued', 'downloading', 'decoding', 'validating']);
@@ -17,7 +17,7 @@ export default function ClaudeImport({ projects, projectId: project, onProjectCh
   projects: ProjectSpace[]; projectId: string; onProjectChange: (projectId: string) => void; onCreateProject: () => void; onBack: () => void; onReview: () => void;
   step: number; onStepChange: (step: number) => void;
 }) {
-  const { dateLocale, tr } = useI18n();
+  const { dateLocale, locale, tr } = useI18n();
   const [jobs, setJobs] = useState<ClaudeJob[]>([]);
   const [job, setJob] = useState<ClaudeJob | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -167,7 +167,7 @@ export default function ClaudeImport({ projects, projectId: project, onProjectCh
         <button type="button" aria-pressed={mode === 'manifest'} className={mode === 'manifest' ? 'selected' : ''} onClick={() => setMode('manifest')}><strong>{tr('上传 Manifest', 'Upload Manifest')}</strong><small>{tr('由服务端按链接下载', 'Server downloads via URLs')}</small></button>
       </div>
       <div className="claude-project-picker"><label htmlFor="claude-project-space">{tr('目标项目空间', 'Target Project Space')}</label><div className="project-picker"><select id="claude-project-space" disabled={busy} value={project} onChange={e => setProject(e.target.value)}>
-        {!project && <option value="">{tr('请选择项目空间', 'Select a project space')}</option>}{projects.map(p => <option key={p.project_id} value={p.project_id}>{p.full_path}</option>)}
+        {!project && <option value="">{tr('请选择项目空间', 'Select a project space')}</option>}{projects.map(p => <option key={p.project_id} value={p.project_id}>{localizeProjectLabel(p.full_path, locale)}</option>)}
       </select><button type="button" className="secondary-button" disabled={busy} onClick={onCreateProject}>{tr('新建项目', 'New Project')}</button></div><small>{tr('本次所有 ZIP 将进入同一个目标项目与导入批次。', 'All ZIPs in this job are archived into the same project and import batch.')}</small></div>
       {mode === 'local' ? <>
         <div className={`claude-dropzone ${dragging ? 'dragging' : ''}`} onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={e => { e.preventDefault(); setDragging(false); }} onDrop={e => { e.preventDefault(); setDragging(false); addLocalFiles(e.dataTransfer.files); }}>
@@ -187,7 +187,7 @@ export default function ClaudeImport({ projects, projectId: project, onProjectCh
     </>}
     {job && step <= 2 && <>
       <div className="claude-section-heading"><h3>{jobTitle(job)}</h3><span className={`claude-job-state state-${job.status}`}>{stageNames[job.status] ?? job.status}</span></div>
-      <p className="claude-job-meta">{tr('目标项目', 'Target project')} {projects.find(p => p.project_id === job.project_id)?.full_path ?? tr('未知项目', 'Unknown project')} · {tr(`${job.part_count ?? 1} 个 ZIP`, `${job.part_count ?? 1} ZIP(s)`)} · {tr('任务', 'Job')} {job.id.slice(0, 8)}{job.manifest_verified ? tr(' · 已按 Manifest 核对齐全', ' · Verified against Manifest') : ''}</p>
+      <p className="claude-job-meta">{tr('目标项目', 'Target project')} {localizeProjectLabel(projects.find(p => p.project_id === job.project_id)?.full_path ?? tr('未知项目', 'Unknown project'), locale)} · {tr(`${job.part_count ?? 1} 个 ZIP`, `${job.part_count ?? 1} ZIP(s)`)} · {tr('任务', 'Job')} {job.id.slice(0, 8)}{job.manifest_verified ? tr(' · 已按 Manifest 核对齐全', ' · Verified against Manifest') : ''}</p>
       <div className="claude-progress" role="status" aria-label={tr('文件处理进度', 'File progress')}><strong>{tr('文件进度', 'File Progress')}</strong>{Object.entries(job.progress).filter(([name]) => name !== 'report').map(([name, value]) => {
         const part = value as { status?: string; bytes?: number };
         return <div className="claude-progress-row" key={name}><span className="claude-zip-icon">ZIP</span><span className="claude-filename">{name}</span><small>{part.status === 'failed' ? tr('下载失败', 'Failed') : part.status === 'downloaded' || part.status === 'uploaded' ? tr('已保存', 'Saved') : part.status === 'downloading' ? tr('下载中', 'Downloading') : tr('等待处理', 'Pending')}</small><small>{fileSize(part.bytes ?? 0)}</small></div>;
@@ -202,7 +202,7 @@ export default function ClaudeImport({ projects, projectId: project, onProjectCh
         }} /></label>}
       </div>}
       {job.status === 'ready_for_preview' && !batch && step === 2 && <>
-        <label className="claude-merge-choice"><input type="checkbox" checked={merge} onChange={e => setMerge(e.target.checked)} /> {tr(`若导出中包含多个 Claude 项目，将它们都映射到 ${projects.find(p => p.project_id === job.project_id)?.full_path ?? '未知项目'}`, `Map all Claude projects in this export to ${projects.find(p => p.project_id === job.project_id)?.full_path ?? 'target project'}`)}</label>
+        <label className="claude-merge-choice"><input type="checkbox" checked={merge} onChange={e => setMerge(e.target.checked)} /> {tr(`若导出中包含多个 Claude 项目，将它们都映射到 ${localizeProjectLabel(projects.find(p => p.project_id === job.project_id)?.full_path ?? '未知项目', locale)}`, `Map all Claude projects in this export to ${localizeProjectLabel(projects.find(p => p.project_id === job.project_id)?.full_path ?? 'target project', locale)}`)}</label>
         <button className="primary-button" disabled={busy} onClick={() => void action(async () => setPreview(await claudeRequest<ImportPreview>(`${jobPath}/preview`, 'POST', JSON.stringify({ confirm_project_merge: merge }))))}>{tr('生成解析预览', 'Generate Parse Preview')}</button>
       </>}
     </>}
@@ -236,7 +236,7 @@ export default function ClaudeImport({ projects, projectId: project, onProjectCh
       })}>{tr('确认归档', 'Confirm Archive')}</button>
     </>}
     {batch && step === 3 && <>
-      <div className="notice success">{tr('原文已归档，关闭页面也不会丢失。候选记忆仍需人工审核。', 'Raw files are safely archived. Candidate memories still require human review.')}</div><p className="claude-job-meta">{tr('批次', 'Batch')} {batch.batch_id} · {tr('项目', 'Project')} {projects.find(p => p.project_id === batch.project_id)?.full_path ?? tr('未知项目', 'Unknown project')}</p>
+      <div className="notice success">{tr('原文已归档，关闭页面也不会丢失。候选记忆仍需人工审核。', 'Raw files are safely archived. Candidate memories still require human review.')}</div><p className="claude-job-meta">{tr('批次', 'Batch')} {batch.batch_id} · {tr('项目', 'Project')} {localizeProjectLabel(projects.find(p => p.project_id === batch.project_id)?.full_path ?? tr('未知项目', 'Unknown project'), locale)}</p>
       <button className="primary-button" disabled={busy || extractionStatus === 'extracted'} onClick={() => void action(async () => {
         const result = await extractImport(batch.batch_id);
         setExtractionStatus((await getImportStatus(batch.batch_id)).extraction_status);
@@ -275,12 +275,12 @@ export default function ClaudeImport({ projects, projectId: project, onProjectCh
       </article>)}
       <div className="actions right"><button className="primary-button" onClick={() => onStepChange(4)}>{tr('查看完成状态', 'View Completion Summary')}</button></div>
     </>}
-    {batch && step === 4 && <><h3>{tr('导入处理状态', 'Import Summary')}</h3><p>{tr(`批次 ${batch.batch_id} 已归档至 ${projects.find(p => p.project_id === batch.project_id)?.full_path ?? '未知项目'}。候选记忆仍需在「候选审核」中确认。`, `Batch ${batch.batch_id} archived to ${projects.find(p => p.project_id === batch.project_id)?.full_path ?? 'target project'}. Confirm candidate memories in Review.`)}</p>
+    {batch && step === 4 && <><h3>{tr('导入处理状态', 'Import Summary')}</h3><p>{tr(`批次 ${batch.batch_id} 已归档至 ${localizeProjectLabel(projects.find(p => p.project_id === batch.project_id)?.full_path ?? '未知项目', locale)}。候选记忆仍需在「候选审核」中确认。`, `Batch ${batch.batch_id} archived to ${localizeProjectLabel(projects.find(p => p.project_id === batch.project_id)?.full_path ?? 'target project', locale)}. Confirm candidate memories in Review.`)}</p>
       <p>{tr(`项目文档：${content?.documents.filter(item => item.status === 'delivered').length ?? 0} 已进入 Knowledge · ${content?.documents.filter(item => item.status !== 'delivered').length ?? 0} 保留在 Vault，仍可返回选择投递。`, `Project documents: ${content?.documents.filter(item => item.status === 'delivered').length ?? 0} delivered to Knowledge · ${content?.documents.filter(item => item.status !== 'delivered').length ?? 0} archived in Vault.`)}</p>
       <div className="actions"><button className="secondary-button" onClick={() => onStepChange(3)}>{tr('返回抽取与审核', 'Back to Extract & Review')}</button><button className="primary-button" onClick={onReview}>{tr('去审核候选', 'Go to Candidate Review')}</button></div></>}
     </section>
       {step === 1 && !job ? <section className="claude-history"><h3>{tr('恢复已有导入任务', 'Resume Existing Import Jobs')}</h3><p className="subtle">{tr('选择一个任务可继续预览、重试，或查看已归档内容。', 'Select a job to continue previewing, retry, or inspect archived content.')}</p>
-        {jobs.length ? <div className="claude-job-list">{(showAllJobs ? jobs : jobs.slice(0, 6)).map(item => <button type="button" className="claude-history-item" key={item.id} onClick={() => { setJob(item); setProject(item.project_id); setPreview(null); setBatch(null); setContent(null); setDocumentText({}); setMerge(false); setError(null); onStepChange(item.status === 'committed' ? 3 : item.status === 'ready_for_preview' ? 2 : 1); }}><span className="claude-history-main"><strong>{jobTitle(item)}</strong><em className={`claude-job-state state-${item.status}`}>{stageNames[item.status] ?? item.status}</em></span><span>{projects.find(p => p.project_id === item.project_id)?.full_path ?? tr('未知项目', 'Unknown project')} · {jobTime(item.created_at)} · #{item.id.slice(0, 8)}</span></button>)}</div> : <p className="claude-empty-history">{tr('尚无导入任务', 'No import jobs yet')}</p>}
+        {jobs.length ? <div className="claude-job-list">{(showAllJobs ? jobs : jobs.slice(0, 6)).map(item => <button type="button" className="claude-history-item" key={item.id} onClick={() => { setJob(item); setProject(item.project_id); setPreview(null); setBatch(null); setContent(null); setDocumentText({}); setMerge(false); setError(null); onStepChange(item.status === 'committed' ? 3 : item.status === 'ready_for_preview' ? 2 : 1); }}><span className="claude-history-main"><strong>{jobTitle(item)}</strong><em className={`claude-job-state state-${item.status}`}>{stageNames[item.status] ?? item.status}</em></span><span>{localizeProjectLabel(projects.find(p => p.project_id === item.project_id)?.full_path ?? tr('未知项目', 'Unknown project'), locale)} · {jobTime(item.created_at)} · #{item.id.slice(0, 8)}</span></button>)}</div> : <p className="claude-empty-history">{tr('尚无导入任务', 'No import jobs yet')}</p>}
         {jobs.length > 6 && <button className="claude-text-button" onClick={() => setShowAllJobs(!showAllJobs)}>{showAllJobs ? tr('收起任务', 'Show Less') : tr(`查看全部 ${jobs.length} 个任务`, `View All ${jobs.length} Jobs`)}</button>}
       </section> : null}
     </div>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ProjectSpace } from "./api";
-import { pickLocale, useI18n } from "./i18n";
+import { localizeProjectLabel, pickLocale, useI18n } from "./i18n";
 import { ownerFetch } from "./ownerSession";
 import { buildWebReaderHtml, type DataVaultRecordMeta } from "./webReaderTemplate";
 
@@ -61,7 +61,7 @@ function formatDateTime(value: string, dateLocale: string): string {
 }
 
 export default function WebDataExport({ projects }: { projects: ProjectSpace[] }) {
-  const { dateLocale, tr } = useI18n();
+  const { dateLocale, locale, tr } = useI18n();
   const [projectId, setProjectId] = useState(() => {
     const fromUrl = new URLSearchParams(window.location.search).get("project_id")?.trim();
     return fromUrl || "all";
@@ -249,7 +249,7 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
   }
 
   const readerHtml =
-    activeRecord && rawHtml ? buildWebReaderHtml(rawHtml, activeRecord) : null;
+    activeRecord && rawHtml ? buildWebReaderHtml(rawHtml, activeRecord, locale) : null;
 
   return (
     <section className="web-export">
@@ -286,7 +286,7 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
             <option value="all">{tr("全部项目空间", "All Project Spaces")}</option>
             {projects.map((item) => (
               <option key={item.project_id} value={item.project_id}>
-                {item.full_path}
+                {localizeProjectLabel(item.full_path, locale)}
               </option>
             ))}
           </select>
@@ -427,7 +427,7 @@ export default function WebDataExport({ projects }: { projects: ProjectSpace[] }
                       <div className="web-record-info">
                         <strong className="web-record-title">{item.title}</strong>
                         <small className="web-record-sub">
-                          {item.record_id} · {item.project_name} ·{" "}
+                          {item.record_id} · {localizeProjectLabel(item.project_name, locale)} ·{" "}
                           {item.capture_mode === "selection" ? tr("选区", "Selection") : tr("整页", "Full Page")} ·{" "}
                           {tr(`${item.unit_count} 项`, `${item.unit_count} blocks`)} · {formatSize(item.html_bytes)}
                         </small>

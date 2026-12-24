@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ProjectSpace } from './api';
-import { pickLocale, useI18n } from './i18n';
+import { localizeProjectLabel, pickLocale, useI18n } from './i18n';
 import { ownerFetch } from './ownerSession';
 
 interface DocumentRow {
@@ -30,7 +30,7 @@ async function saveDownload(response: Response, fallback: string) {
 }
 
 export default function KnowledgeExport({ projects }: { projects: ProjectSpace[] }) {
-  const { dateLocale, tr } = useI18n();
+  const { dateLocale, locale, tr } = useI18n();
   const [projectId, setProjectId] = useState('personal');
   const [category, setCategory] = useState('');
   const [titleInput, setTitleInput] = useState('');
@@ -107,7 +107,7 @@ export default function KnowledgeExport({ projects }: { projects: ProjectSpace[]
   return <section className="knowledge-export">
     <div className="card-heading"><div><h2>{tr('Knowledge 文档', 'Knowledge Documents')}</h2><p className="subtle">{tr('按项目空间（含子项目）选择已进入 Knowledge 的原始文件。Vault 中仅归档的文件不会混入下载。', 'Select original files delivered to Knowledge by project space (including subprojects). Vault-only archived files are excluded.')}</p></div></div>
     <div className="knowledge-filters">
-      <label>{tr('项目空间', 'Project Space')}<select value={projectId} onChange={event => changeProject(event.target.value)}>{projects.map(item => <option key={item.project_id} value={item.project_id}>{item.full_path}</option>)}</select></label>
+      <label>{tr('项目空间', 'Project Space')}<select value={projectId} onChange={event => changeProject(event.target.value)}>{projects.map(item => <option key={item.project_id} value={item.project_id}>{localizeProjectLabel(item.full_path, locale)}</option>)}</select></label>
       <label>{tr('分类', 'Category')}<input value={category} onChange={event => changeFilter(setCategory, event.target.value)} placeholder={tr('全部分类', 'All categories')} /></label>
       <label>{tr('来源', 'Source')}<input value={sourceType} onChange={event => changeFilter(setSourceType, event.target.value)} placeholder={tr('例如 claude', 'e.g. claude')} /></label>
       <label>{tr('文件类型', 'File Type')}<input value={fileType} onChange={event => changeFilter(setFileType, event.target.value)} placeholder={tr('例如 pdf', 'e.g. pdf')} /></label>
@@ -119,7 +119,7 @@ export default function KnowledgeExport({ projects }: { projects: ProjectSpace[]
     {!result && !error && <p>{tr('正在读取项目文档…', 'Loading project documents…')}</p>}
     {result && <><p className="subtle">{tr(`共 ${result.total} 篇 · 第 ${page} 页`, `${result.total} documents · Page ${page}`)}</p>
       <div className="knowledge-document-list">{result.documents.map(item => <article className="knowledge-document-row" key={item.doc_id}>
-        <label><input type="checkbox" disabled={!item.original_available} checked={selected.includes(item.doc_id)} onChange={event => setSelected(event.target.checked ? [...selected, item.doc_id] : selected.filter(id => id !== item.doc_id))} /><span><strong>{item.title}</strong><small>{item.project_full_path ? `${item.project_full_path} · ` : ''}{item.source_name || tr('无原文件名', 'No original filename')} · {item.category_id} · {tr(`${item.topic_count} 个 Topic`, `${item.topic_count} topics`)} · {item.source_type || tr('未知来源', 'Unknown source')} · {new Date(item.created_at).toLocaleDateString(dateLocale)}</small><small>{tr('入库：', 'Ingest: ')}{item.import_status === 'delivered' ? tr('Vault 已投递', 'Delivered by Vault') : tr('Knowledge 现有文档', 'Existing Knowledge Doc')} · {tr('审核：', 'Review: ')}{item.review_status === 'knowledge' ? tr('已批准', 'Approved') : tr('非 Vault 导入', 'External Import')}</small></span></label>
+        <label><input type="checkbox" disabled={!item.original_available} checked={selected.includes(item.doc_id)} onChange={event => setSelected(event.target.checked ? [...selected, item.doc_id] : selected.filter(id => id !== item.doc_id))} /><span><strong>{item.title}</strong><small>{item.project_full_path ? `${localizeProjectLabel(item.project_full_path, locale)} · ` : ''}{item.source_name || tr('无原文件名', 'No original filename')} · {item.category_id} · {tr(`${item.topic_count} 个 Topic`, `${item.topic_count} topics`)} · {item.source_type || tr('未知来源', 'Unknown source')} · {new Date(item.created_at).toLocaleDateString(dateLocale)}</small><small>{tr('入库：', 'Ingest: ')}{item.import_status === 'delivered' ? tr('Vault 已投递', 'Delivered by Vault') : tr('Knowledge 现有文档', 'Existing Knowledge Doc')} · {tr('审核：', 'Review: ')}{item.review_status === 'knowledge' ? tr('已批准', 'Approved') : tr('非 Vault 导入', 'External Import')}</small></span></label>
         <span>{item.original_available ? `${(item.original_bytes / 1024).toFixed(1)} KB` : tr('原件缺失', 'Original missing')}</span>
         <button className="secondary-button" disabled={!item.original_available || busy} onClick={() => void download(`/api/v1/knowledge-export/documents/${item.doc_id}/original?project_id=${encodeURIComponent(item.project_id || projectId)}`, item.source_name || `${item.doc_id}.bin`)}>{tr('下载原件', 'Download Original')}</button>
       </article>)}</div>

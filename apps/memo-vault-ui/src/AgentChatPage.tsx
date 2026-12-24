@@ -1,7 +1,14 @@
 import ChatSelect from './ChatSelect';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { ProjectSpace } from './api';
-import { pickLocale, useI18n } from './i18n';
+import {
+  getCurrentLocale,
+  localizeKnownTemplateText,
+  localizeProjectLabel,
+  localizeServerText,
+  pickLocale,
+  useI18n,
+} from './i18n';
 import { ownerFetch } from './ownerSession';
 import './agentChat.css';
 
@@ -113,12 +120,20 @@ function readBoolStorage(key: string, fallback: boolean): boolean {
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await ownerFetch(`/api/v1/agent-chat${path}`, init);
   const b = await r.json();
-  if (!r.ok) throw new Error(typeof b.detail === 'string' ? b.detail : pickLocale('请求失败', 'Request failed'));
+  if (!r.ok) {
+    const detail =
+      typeof b?.detail === 'string'
+        ? b.detail
+        : typeof b?.detail?.message === 'string'
+          ? b.detail.message
+          : pickLocale('请求失败', 'Request failed');
+    throw new Error(localizeServerText(detail, getCurrentLocale()));
+  }
   return b.data as T;
 }
 
 export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }) {
-  const { tr } = useI18n();
+  const { locale, tr } = useI18n();
   const [project, setProject] = useState('');
   const [models, setModels] = useState<Model[]>([]);
   const [model, setModel] = useState('qwen');
@@ -272,12 +287,15 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
             ) {
               lastAlertedMessageId.current = last.id;
               setRetrievalAlert(
-                last.context_meta?.error_message ||
-                  last.content ||
-                  pickLocale(
-                    '项目记忆检索失败，已中止本轮回答。可重试或关闭「使用项目记忆」后继续。',
-                    'Project memory retrieval failed; response aborted. Retry or turn off "Use Project Memory".',
-                  ),
+                localizeServerText(
+                  last.context_meta?.error_message ||
+                    last.content ||
+                    pickLocale(
+                      '项目记忆检索失败，已中止本轮回答。可重试或关闭「使用项目记忆」后继续。',
+                      'Project memory retrieval failed; response aborted. Retry or turn off "Use Project Memory".',
+                    ),
+                  getCurrentLocale(),
+                ),
               );
             }
           }
@@ -355,7 +373,8 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
 
   async function removeSession(session: Session) {
     if (busy || deleteBusy) return;
-    if (!window.confirm(tr(`确定删除会话“${session.title}”吗？该会话的所有消息也将删除，无法撤销。`, `Delete session "${session.title}" and all its messages? This cannot be undone.`))) return;
+    const displayTitle = localizeKnownTemplateText(session.title, locale);
+    if (!window.confirm(tr(`确定删除会话“${displayTitle}”吗？该会话的所有消息也将删除，无法撤销。`, `Delete session "${displayTitle}" and all its messages? This cannot be undone.`))) return;
     setDeleteBusy(session.id);
     setError('');
     try {
@@ -523,7 +542,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
           emptyLabel={tr('暂无选项', 'No options')}
           value={project}
           disabled={busy || !projects.length}
-          options={projects.map((p) => ({ value: p.project_id, label: p.name }))}
+          options={projects.map((p) => ({ value: p.project_id, label: localizeProjectLabel(p.name, locale) }))}
           onChange={(value) => {
             selectionSequence.current++;
             setSessions([]);
@@ -568,15 +587,15 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                     onClick={() => void select(s.id)}
                     disabled={!!deleteBusy}
                   >
-                    <strong>{s.title}</strong>
+                    <strong>{localizeKnownTemplateText(s.title, locale)}</strong>
                     <small>
-                      {projects.find((p) => p.project_id === s.project_id)?.name ?? s.project_id} · {s.updated_at}
+                      {localizeProjectLabel(projects.find((p) => p.project_id === s.project_id)?.name ?? s.project_id, locale)} · {s.updated_at}
                       {!!s.generating && <span className="agent-session-running">{tr(' · 后台生成中', ' · Generating')}</span>}
                     </small>
                   </button>
                   <button
                     className="agent-session-delete"
-                    aria-label={tr(`删除会话 ${s.title}`, `Delete session ${s.title}`)}
+                    aria-label={tr(`删除会话 ${localizeKnownTemplateText(s.title, locale)}`, `Delete session ${localizeKnownTemplateText(s.title, locale)}`)}
                     title={s.generating ? tr('会话正在生成，完成后可删除', 'Wait for generation to finish before deleting') : tr('删除会话', 'Delete session')}
                     disabled={busy || !!deleteBusy || !!s.generating}
                     onClick={() => void removeSession(s)}
@@ -630,7 +649,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                 </form>
               ) : (
                 <>
-                  <strong>{detail?.title ?? tr('新对话', 'New Chat')}</strong>
+                  <strong>{localizeKnownTemplateText(detail?.title, locale) || tr('新对话', 'New Chat')}</strong>
                   {detail && (
                     <button
                       className="agent-rename"
@@ -680,7 +699,9 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                   <article key={m.id} className={`agent-message ${m.role}`}>
                     {m.role !== 'user' && <div className="agent-message-name">{messageName(m)}</div>}
                     <div className={`agent-message-body ${m.status}`}>
-                      {m.content || (m.status === 'pending' ? pendingStageText(m) : '')}
+                      {(m.role === 'assistant' && (m.status === 'failed' || m.status === 'stopped')
+                        ? localizeServerText(m.content, locale)
+                        : m.content) || (m.status === 'pending' ? pendingStageText(m) : '')}
                     </div>
                     {m.role === 'assistant' && m.status !== 'pending' && meta && (
                       <details className={`agent-context-details status-${meta.status}`}>
@@ -720,7 +741,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                                 >
                                   <div className="agent-context-item-head">
                                     <strong>{src.title}</strong>
-                                    <span className="agent-context-project">{src.project_name}</span>
+                                    <span className="agent-context-project">{localizeProjectLabel(src.project_name, locale)}</span>
                                     {src.available === false && (
                                       <span className="agent-context-unavailable">{tr('来源已变更或不可用', 'Source changed or unavailable')}</span>
                                     )}
@@ -742,7 +763,7 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
                                 >
                                   <div className="agent-context-item-head">
                                     <strong>{src.title}</strong>
-                                    <span className="agent-context-project">{src.project_name}</span>
+                                    <span className="agent-context-project">{localizeProjectLabel(src.project_name, locale)}</span>
                                     {src.available === false && (
                                       <span className="agent-context-unavailable">{tr('来源已变更或不可用', 'Source changed or unavailable')}</span>
                                     )}

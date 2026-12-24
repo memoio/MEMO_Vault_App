@@ -1,4 +1,9 @@
-import { getCurrentLocale, pickLocale } from "./i18n";
+import {
+  getCurrentLocale,
+  localizeCaptureScope,
+  localizeProjectLabel,
+  type Locale,
+} from "./i18n";
 
 export interface DataVaultRecordMeta {
   record_id: string;
@@ -35,9 +40,11 @@ function extractBodyInner(rawHtml: string): string {
   return `<main data-memo-record-type="web_page">${rawHtml}</main>`;
 }
 
-function formatDate(value: string): string {
+function formatDate(value: string, locale: Locale): string {
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
+  return Number.isNaN(d.getTime())
+    ? value
+    : d.toLocaleString(locale === "zh" ? "zh-CN" : "en-US");
 }
 
 const READER_STYLES = `
@@ -224,14 +231,20 @@ const READER_STYLES = `
   }
 `;
 
-export function buildWebReaderHtml(rawHtml: string, record: DataVaultRecordMeta): string {
+export function buildWebReaderHtml(
+  rawHtml: string,
+  record: DataVaultRecordMeta,
+  locale?: Locale,
+): string {
+  const activeLocale: Locale = locale ?? getCurrentLocale();
+  const pick = <T>(zh: T, en: T): T => (activeLocale === "zh" ? zh : en);
   const modeLabel =
     record.capture_mode === "selection"
-      ? pickLocale("选区采集", "Selection Capture")
-      : pickLocale("整页采集", "Full-Page Capture");
+      ? pick("选区采集", "Selection Capture")
+      : pick("整页采集", "Full-Page Capture");
   const bodyHtml = extractBodyInner(rawHtml);
   const safeBase = escapeHtml(record.source_url);
-  const htmlLang = getCurrentLocale() === "zh" ? "zh-CN" : "en";
+  const htmlLang = activeLocale === "zh" ? "zh-CN" : "en";
   return `<!DOCTYPE html>
 <html lang="${htmlLang}">
 <head>
@@ -245,15 +258,15 @@ export function buildWebReaderHtml(rawHtml: string, record: DataVaultRecordMeta)
     <h1 class="memo-reader-title">${escapeHtml(record.title)}</h1>
     <div class="memo-reader-badges">
       <span class="memo-badge">${escapeHtml(record.record_id)}</span>
-      <span class="memo-badge muted">${pickLocale("项目：", "Project: ")}${escapeHtml(record.project_path || record.project_name)}</span>
+      <span class="memo-badge muted">${pick("项目：", "Project: ")}${escapeHtml(localizeProjectLabel(record.project_path || record.project_name, activeLocale))}</span>
       <span class="memo-badge muted">${modeLabel}</span>
-      <span class="memo-badge muted">${record.unit_count} ${pickLocale("条内容块", "blocks")}</span>
+      <span class="memo-badge muted">${record.unit_count} ${pick("条内容块", "blocks")}</span>
       ${record.domain ? `<span class="memo-badge muted">${escapeHtml(record.domain)}</span>` : ""}
     </div>
     <p class="memo-reader-meta">
-      ${pickLocale("来源链接：", "Source URL: ")}<a href="${safeBase}" target="_blank" rel="noopener noreferrer">${safeBase}</a><br>
-      ${pickLocale("采集时间：", "Captured at: ")}${escapeHtml(formatDate(record.captured_at))}
-      ${record.capture_scope ? `<br>${pickLocale("采集范围：", "Scope: ")}${escapeHtml(record.capture_scope)}` : ""}
+      ${pick("来源链接：", "Source URL: ")}<a href="${safeBase}" target="_blank" rel="noopener noreferrer">${safeBase}</a><br>
+      ${pick("采集时间：", "Captured at: ")}${escapeHtml(formatDate(record.captured_at, activeLocale))}
+      ${record.capture_scope ? `<br>${pick("采集范围：", "Scope: ")}${escapeHtml(localizeCaptureScope(record.capture_scope, activeLocale))}` : ""}
     </p>
   </header>
   ${bodyHtml}
