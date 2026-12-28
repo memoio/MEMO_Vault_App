@@ -156,9 +156,9 @@ def start_gateway_outbox_worker(app: FastAPI) -> asyncio.Task[None] | None:
         config is None
         or store is None
         or not config.enabled
-        or not config.gateway_base_url
-        or not config.vault_private_key_pem
-        or not config.vault_client_id
+        or not config.gateway_internal_base
+        or not config.service_private_key_path
+        or not config.service_client_id
     ):
         return None
     client: GatewayServiceClient | None = getattr(
@@ -188,6 +188,11 @@ async def stop_gateway_outbox_worker(app: FastAPI) -> None:
         await asyncio.gather(task, return_exceptions=True)
         app.state.gateway_outbox_task = None
     app.state.gateway_outbox_stop_event = None
+    client: GatewayServiceClient | None = getattr(
+        app.state, "gateway_service_client", None
+    )
+    if client is not None and hasattr(client, "aclose"):
+        await client.aclose()
 
 
 @router.get("/health")

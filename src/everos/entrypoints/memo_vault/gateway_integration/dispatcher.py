@@ -474,7 +474,11 @@ class GatewayDispatcher:
                 return injected
         if self._cached_gateway_client is not None:
             return self._cached_gateway_client
-        if self.config.gateway_base_url and self.config.vault_private_key_pem:
+        if (
+            self.config.gateway_internal_base
+            and self.config.service_private_key_path
+            and self.config.service_client_id
+        ):
             self._cached_gateway_client = GatewayServiceClient(self.config)
             return self._cached_gateway_client
         return None
