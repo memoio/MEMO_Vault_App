@@ -96,6 +96,7 @@ class DelegationClaims(StrictModel):
     operation_id: str
     phase: PhaseLiteral
     owner_memo_did: DidStr | None
+    account_id: IdStr | None = None
     space_id: IdStr | None
     project_ids: list[ProjectIdStr]
     grant_id: IdStr | None
@@ -108,6 +109,7 @@ class DelegationClaims(StrictModel):
 
 class ResourceRefs(StrictModel):
     owner_memo_did: DidStr | None = None
+    account_id: IdStr | None = None
     space_id: IdStr | None = None
     project_id: ProjectIdStr | None = None
     project_ids: list[ProjectIdStr] | None = None

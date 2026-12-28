@@ -183,6 +183,20 @@ class GatewayIntegrationStore:
                 db.execute(
                     "ALTER TABLE gateway_requests ADD COLUMN result_filename TEXT"
                 )
+            link_cols = {
+                str(r["name"])
+                for r in db.execute(
+                    "PRAGMA table_info(vault_memo_did_links)"
+                ).fetchall()
+            }
+            if "account_id" not in link_cols:
+                db.execute(
+                    "ALTER TABLE vault_memo_did_links ADD COLUMN account_id TEXT NOT NULL DEFAULT ''"
+                )
+            db.execute(
+                """CREATE INDEX IF NOT EXISTS ix_vault_memo_did_links_account
+                   ON vault_memo_did_links(environment, account_id)"""
+            )
 
     # --- JTI 防重放 ---
 
@@ -204,7 +218,7 @@ class GatewayIntegrationStore:
             except sqlite3.IntegrityError:
                 return False
 
-    # --- MEMO DID 租户映射 ---
+    # --- MEMO DID 与无 DID 账号（account_id）租户映射 ---
 
     def get_memo_did_link(
         self, environment: str, memo_did: str
@@ -212,26 +226,128 @@ class GatewayIntegrationStore:
         with self.root_store.connect() as db:
             row = db.execute(
                 """SELECT environment, memo_did, vault_user_id, namespace,
-                          oidc_iss, oidc_sub, status, created_at, updated_at
+                          oidc_iss, oidc_sub, account_id, status, created_at, updated_at
                    FROM vault_memo_did_links
                    WHERE environment = ? AND memo_did = ?""",
                 (environment, memo_did),
             ).fetchone()
         return dict(row) if row is not None else None
 
-    def ensure_memo_did_link(self, environment: str, memo_did: str) -> dict[str, Any]:
-        """按 (environment, memo_did) 唯一解析或创建独立 Vault 租户空间（绝不按邮箱/钱包合并）。"""
+    def upgrade_account_to_memo_did(
+        self, environment: str, account_id: str, memo_did: str
+    ) -> dict[str, Any] | None:
+        """当原型流程中先按 account_id 建空间的用户后续创建真实 MEMO DID 时，无损迁移归属到同一租户库。"""
+        clean_acc = (account_id or "").strip()
+        if not clean_acc or not memo_did or memo_did.startswith("did:memo:account:"):
+            return None
+        now_iso = utc_now_rfc3339()
+        synthetic_did = f"did:memo:account:{clean_acc}"
+        with self.root_store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing_did = db.execute(
+                """SELECT environment, memo_did, vault_user_id, namespace,
+                          oidc_iss, oidc_sub, account_id, status, created_at, updated_at
+                   FROM vault_memo_did_links
+                   WHERE environment = ? AND memo_did = ?""",
+                (environment, memo_did),
+            ).fetchone()
+            existing_acc = db.execute(
+                """SELECT environment, memo_did, vault_user_id, namespace,
+                          oidc_iss, oidc_sub, account_id, status, created_at, updated_at
+                   FROM vault_memo_did_links
+                   WHERE environment = ? AND (account_id = ? OR memo_did = ?)
+                   ORDER BY created_at ASC LIMIT 1""",
+                (environment, clean_acc, synthetic_did),
+            ).fetchone()
+            if existing_did is not None:
+                if not existing_did["account_id"]:
+                    db.execute(
+                        """UPDATE vault_memo_did_links
+                           SET account_id = ?, updated_at = ?
+                           WHERE environment = ? AND memo_did = ?""",
+                        (clean_acc, now_iso, environment, memo_did),
+                    )
+                return dict(existing_did)
+            if existing_acc is None:
+                return None
+
+            vault_user_id = str(existing_acc["vault_user_id"])
+            namespace = str(existing_acc["namespace"])
+            db.execute(
+                """INSERT OR IGNORE INTO vault_memo_did_links
+                   (environment, memo_did, vault_user_id, namespace, account_id, status, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, 'active', ?, ?)""",
+                (
+                    environment,
+                    memo_did,
+                    vault_user_id,
+                    namespace,
+                    clean_acc,
+                    now_iso,
+                    now_iso,
+                ),
+            )
+            # 将该账号在未建 MEMO DID 前创建的空间无缝归属到新 MEMO DID
+            old_spaces = db.execute(
+                """SELECT space_id, client_space_key FROM gateway_agent_spaces
+                   WHERE environment = ? AND owner_memo_did = ? AND vault_user_id = ?""",
+                (environment, synthetic_did, vault_user_id),
+            ).fetchall()
+            for sp in old_spaces:
+                conflict = db.execute(
+                    """SELECT 1 FROM gateway_agent_spaces
+                       WHERE environment = ? AND owner_memo_did = ? AND client_space_key = ?""",
+                    (environment, memo_did, sp["client_space_key"]),
+                ).fetchone()
+                if conflict is None:
+                    db.execute(
+                        """UPDATE gateway_agent_spaces
+                           SET owner_memo_did = ?, updated_at = ?
+                           WHERE space_id = ?""",
+                        (memo_did, now_iso, sp["space_id"]),
+                    )
+            upgraded = db.execute(
+                """SELECT environment, memo_did, vault_user_id, namespace,
+                          oidc_iss, oidc_sub, account_id, status, created_at, updated_at
+                   FROM vault_memo_did_links
+                   WHERE environment = ? AND memo_did = ?""",
+                (environment, memo_did),
+            ).fetchone()
+            return dict(upgraded) if upgraded is not None else None
+
+    def ensure_memo_did_link(
+        self, environment: str, memo_did: str, *, account_id: str | None = None
+    ) -> dict[str, Any]:
+        """按 (environment, memo_did) 或原型 account_id 唯一解析或创建独立 Vault 租户空间（绝不按邮箱/钱包合并）。"""
+        clean_acc = (account_id or "").strip()
+        if clean_acc and not memo_did.startswith("did:memo:account:"):
+            upgraded = self.upgrade_account_to_memo_did(
+                environment, clean_acc, memo_did
+            )
+            if upgraded is not None:
+                return upgraded
+
         now_iso = utc_now_rfc3339()
         with self.root_store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
                 """SELECT environment, memo_did, vault_user_id, namespace,
-                          oidc_iss, oidc_sub, status, created_at, updated_at
+                          oidc_iss, oidc_sub, account_id, status, created_at, updated_at
                    FROM vault_memo_did_links
                    WHERE environment = ? AND memo_did = ?""",
                 (environment, memo_did),
             ).fetchone()
             if existing is not None:
+                if clean_acc and not existing["account_id"]:
+                    db.execute(
+                        """UPDATE vault_memo_did_links
+                           SET account_id = ?, updated_at = ?
+                           WHERE environment = ? AND memo_did = ?""",
+                        (clean_acc, now_iso, environment, memo_did),
+                    )
+                    res = dict(existing)
+                    res["account_id"] = clean_acc
+                    return res
                 return dict(existing)
 
             vault_user_id = f"usr_{uuid.uuid4().hex[:16]}"
@@ -252,9 +368,17 @@ class GatewayIntegrationStore:
             )
             db.execute(
                 """INSERT INTO vault_memo_did_links
-                   (environment, memo_did, vault_user_id, namespace, status, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, 'active', ?, ?)""",
-                (environment, memo_did, vault_user_id, namespace, now_iso, now_iso),
+                   (environment, memo_did, vault_user_id, namespace, account_id, status, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, 'active', ?, ?)""",
+                (
+                    environment,
+                    memo_did,
+                    vault_user_id,
+                    namespace,
+                    clean_acc,
+                    now_iso,
+                    now_iso,
+                ),
             )
             return {
                 "environment": environment,
@@ -263,6 +387,7 @@ class GatewayIntegrationStore:
                 "namespace": namespace,
                 "oidc_iss": "",
                 "oidc_sub": "",
+                "account_id": clean_acc,
                 "status": "active",
                 "created_at": now_iso,
                 "updated_at": now_iso,

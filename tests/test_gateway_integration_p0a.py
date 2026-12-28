@@ -71,6 +71,7 @@ class GatewayTestSigner:
         jti: str | None = None,
         issuer: str | None = None,
         audience: str | None = None,
+        account_id: str | None = None,
     ) -> tuple[str, str, str]:
         now = int(time.time()) + iat_offset
         req_id = request_id or str(uuid.uuid4())
@@ -102,6 +103,8 @@ class GatewayTestSigner:
             "path": path,
             "body_sha256": sha256_hex(body) if body else None,
         }
+        if account_id is not None:
+            claims["account_id"] = account_id
         token = jwt.encode(
             claims,
             self.private_key,
@@ -645,3 +648,89 @@ def test_spaces_projects_tenant_isolation_idempotency_and_reconcile(gw_env):
     )
     assert r_res_b.status_code == 403
     assert r_res_b.json()["code"] == "DELIVERY_NOT_AUTHORIZED"
+
+
+def test_account_id_without_memo_did_upgrades_seamlessly(gw_env):
+    """对齐原型：未创建 MEMO DID 前允许按 account_id 建空间，后续补建 MEMO DID 无损升级归属。"""
+    client, signer, _ = gw_env
+    acc_id = "acc-proto-001"
+    synthetic_did = f"did:memo:account:{acc_id}"
+    req_path = "/api/v1/integrations/gateway/requests"
+
+    # 1. 无 MEMO DID：按 account_id 创建空间
+    req1_id = str(uuid.uuid4())
+    att1_id = str(uuid.uuid4())
+    body1 = _exec_body(
+        request_id=req1_id,
+        attempt_id=att1_id,
+        operation_id="space.ensure",
+        resource={"owner_memo_did": synthetic_did, "account_id": acc_id},
+        input_data={
+            "client_space_key": "proto-agent-space",
+            "platform": "codex",
+            "display_name": "Prototype Agent Space",
+        },
+    )
+    tok1, _, _ = signer.sign(
+        method="POST",
+        path=req_path,
+        phase="execute",
+        operation_id="space.ensure",
+        request_id=req1_id,
+        attempt_id=att1_id,
+        memo_did=synthetic_did,
+        owner_memo_did=synthetic_did,
+        body=body1,
+        account_id=acc_id,
+    )
+    r1 = client.post(
+        req_path,
+        content=body1,
+        headers={
+            "Authorization": f"Bearer {tok1}",
+            "X-Request-ID": req1_id,
+            "X-Memo-Contract-Version": "1",
+            "Content-Type": "application/json",
+        },
+    )
+    assert r1.status_code == 201
+    space_id = r1.json()["result"]["space_id"]
+    assert r1.json()["result"]["owner_memo_did"] == synthetic_did
+
+    # 2. 用户后续在链上创建真实 MEMO DID，带真实 memo_did + 同 account_id 查询空间
+    req2_id = str(uuid.uuid4())
+    att2_id = str(uuid.uuid4())
+    body2 = _exec_body(
+        request_id=req2_id,
+        attempt_id=att2_id,
+        operation_id="space.list",
+        resource={"owner_memo_did": MEMO_DID_A, "account_id": acc_id},
+        input_data={},
+    )
+    tok2, _, _ = signer.sign(
+        method="POST",
+        path=req_path,
+        phase="execute",
+        operation_id="space.list",
+        request_id=req2_id,
+        attempt_id=att2_id,
+        memo_did=MEMO_DID_A,
+        owner_memo_did=MEMO_DID_A,
+        body=body2,
+        account_id=acc_id,
+    )
+    r2 = client.post(
+        req_path,
+        content=body2,
+        headers={
+            "Authorization": f"Bearer {tok2}",
+            "X-Request-ID": req2_id,
+            "X-Memo-Contract-Version": "1",
+            "Content-Type": "application/json",
+        },
+    )
+    assert r2.status_code == 200
+    items = r2.json()["result"]["items"]
+    assert len(items) == 1
+    assert items[0]["space_id"] == space_id
+    assert items[0]["owner_memo_did"] == MEMO_DID_A

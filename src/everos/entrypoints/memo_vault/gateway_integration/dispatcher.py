@@ -511,7 +511,17 @@ class GatewayDispatcher:
     def _resolve_owner_did(
         self, claims: DelegationClaims, resource: ResourceRefs
     ) -> str | None:
-        return resource.owner_memo_did or claims.owner_memo_did or claims.memo_did
+        account_id = resource.account_id or claims.account_id
+        owner = resource.owner_memo_did or claims.owner_memo_did or claims.memo_did
+        if owner and account_id and not owner.startswith("did:memo:account:"):
+            self.store.upgrade_account_to_memo_did(
+                self.config.environment, account_id, owner
+            )
+        if owner:
+            return owner
+        if account_id:
+            return f"did:memo:account:{account_id}"
+        return None
 
     def _tenant_app_for_namespace(self, namespace: str) -> FastAPI:
         return tenant_manager(self.root_app).for_space(namespace)
@@ -564,8 +574,21 @@ class GatewayDispatcher:
         write_required: bool,
     ) -> tuple[bool, str | None]:
         owner_did = space["owner_memo_did"]
+        caller_did = claims.memo_did or (
+            f"did:memo:account:{claims.account_id}" if claims.account_id else None
+        )
+        if (
+            claims.account_id
+            and claims.memo_did
+            and not claims.memo_did.startswith("did:memo:account:")
+            and owner_did == f"did:memo:account:{claims.account_id}"
+        ):
+            self.store.upgrade_account_to_memo_did(
+                self.config.environment, claims.account_id, claims.memo_did
+            )
+            owner_did = claims.memo_did
         if claims.actor_type in {"memo", "app"}:
-            if claims.memo_did != owner_did and not claims.grant_id:
+            if caller_did != owner_did and not claims.grant_id:
                 return False, "PERMISSION_DENIED"
             return True, None
         if claims.actor_type == "agent":
@@ -1942,7 +1965,10 @@ class GatewayDispatcher:
                 message="Owner MEMO DID is required.",
                 request_id=req.request_id,
             )
-        if claims.actor_type in {"memo", "app"} and claims.memo_did != owner_did:
+        caller_did = claims.memo_did or (
+            f"did:memo:account:{claims.account_id}" if claims.account_id else None
+        )
+        if claims.actor_type in {"memo", "app"} and caller_did != owner_did:
             raise GatewayContractError(
                 status_code=403,
                 code="PERMISSION_DENIED",
@@ -2004,7 +2030,11 @@ class GatewayDispatcher:
     ) -> tuple[int, dict[str, Any]]:
         inp = self._parse_input(SpaceEnsureInput, req.input, req.request_id)
         owner_did = self._resolve_owner_did(claims, req.resource)
-        if not owner_did or claims.memo_did != owner_did:
+        account_id = req.resource.account_id or claims.account_id
+        caller_did = claims.memo_did or (
+            f"did:memo:account:{claims.account_id}" if claims.account_id else None
+        )
+        if not owner_did or caller_did != owner_did:
             raise GatewayContractError(
                 status_code=403,
                 code="PERMISSION_DENIED",
@@ -2029,7 +2059,9 @@ class GatewayDispatcher:
                 )
             return 200, _public_space(existing)
 
-        link = self.store.ensure_memo_did_link(self.config.environment, owner_did)
+        link = self.store.ensure_memo_did_link(
+            self.config.environment, owner_did, account_id=account_id
+        )
         tenant_store = self._tenant_store_for_namespace(link["namespace"])
 
         root_name = inp.display_name.strip() or inp.platform
