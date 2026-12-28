@@ -324,6 +324,9 @@ class OwnerSecurity:
 
 class OwnerMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
+        if request.url.path.startswith("/api/v1/integrations/gateway"):
+            # Gateway 私有适配接口由专属 RS256 委托 JWT 校验器接管，不走浏览器 Cookie/CSRF
+            return await call_next(request)
         security = getattr(request.app.state, "owner_security", None)
         if request.url.path not in PUBLIC_AUTH_PATHS:
             status = security.check(request) if security is not None else 503

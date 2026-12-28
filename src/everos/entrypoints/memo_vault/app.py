@@ -15,6 +15,12 @@ from .agent_chat_service import AgentChatStore
 from .agentlab_runtime import AgentLabRuntime
 from .auth import OwnerSecurity, install_owner_security
 from .config import get_settings
+from .gateway_integration import (
+    install_gateway_integration,
+    start_gateway_outbox_worker,
+    stop_gateway_outbox_worker,
+)
+from .gateway_integration import router as gateway_integration_router
 from .gateway_runtime import configure_gateway
 from .import_jobs import ImportJobManager
 from .imports import ImportService
@@ -79,6 +85,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.everos_base_url, timeout_seconds=settings.everos_timeout_seconds
     )
     configure_gateway(app, store, app.state.everos_adapter)
+    install_gateway_integration(app)
+    start_gateway_outbox_worker(app)
     app.state.owner_security = OwnerSecurity(settings.data_dir, store=store)
     app.state.import_service = ImportService(
         store,
@@ -95,6 +103,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await stop_gateway_outbox_worker(app)
         from .tenancy import manager
         await manager(app).close()
         chat_tasks = list(app.state.agent_chat_tasks)
@@ -151,6 +160,7 @@ app.include_router(agent_chat.router, prefix="/api/v1")
 app.include_router(agent_chat.plugin_router, prefix="/api/v1")
 app.include_router(plugin_ingest.router, prefix="/api/v1")
 app.include_router(data_vault_export.router, prefix="/api/v1")
+app.include_router(gateway_integration_router, prefix="/api/v1")
 app.add_middleware(ClaudeLocalUploadLimitMiddleware)
 install_owner_security(app)
 # Outermost middleware: handle CORS preflight and response headers strictly for Chrome extensions.
