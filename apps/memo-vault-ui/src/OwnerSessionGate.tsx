@@ -11,6 +11,9 @@ import {
 import { LanguageSwitch, localizeServerText, useI18n, type Locale } from "./i18n";
 import {
   broadcastOwnerSessionChange,
+  gatewayBaseUrl,
+  gatewayFetch,
+  isGatewayMode,
   ownerFetch,
   setOwnerCsrf,
   subscribeOwnerSessionChange,
@@ -142,8 +145,16 @@ function normalizeAgentIdSuffix(raw: string): string {
 
 export default function OwnerSessionGate({ children }: { children: ReactNode }) {
   const { locale, tr } = useI18n();
+  const gatewayMode = isGatewayMode();
   const [ready, setReady] = useState(false);
   const [checking, setChecking] = useState(true);
+  const [directFallback, setDirectFallback] = useState(false);
+  const [gatewayView, setGatewayView] = useState<{
+    authenticated: boolean;
+    detail: string;
+  } | null>(null);
+  const [gatewaySpacesCount, setGatewaySpacesCount] = useState<number | null>(null);
+  const [gatewayError, setGatewayError] = useState("");
   const [user, setUser] = useState<AuthUser | null>(null);
   const [mode, setMode] = useState<"login" | "register" | "agent-id">("login");
   const [email, setEmail] = useState("");
@@ -165,6 +176,7 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
   const [walletBusy, setWalletBusy] = useState(false);
   const userIdRef = useRef("");
   userIdRef.current = user?.id ?? "";
+  const gatewayRefreshRef = useRef<() => void>(() => {});
 
   const applyAuthenticatedSession = useCallback((payload: { csrf_token?: string | null; user?: AuthUser | null }) => {
     const nextUser = payload?.user ?? null;
@@ -194,6 +206,205 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
 
   useEffect(() => {
     let active = true;
+    if (gatewayMode && !directFallback) {
+      const markGatewayUnauthenticated = () => {
+        setOwnerCsrf("", "");
+        setUser(null);
+        setReady(false);
+        setGatewaySpacesCount(null);
+        setGatewayView({
+          authenticated: false,
+          detail: tr(
+            "Gateway 未检测到有效统一会话，请先在 Gateway 完成登录。",
+            "No active Gateway session. Please sign in through the Gateway first.",
+          ),
+        });
+      };
+      const loadGatewaySession = async () => {
+        if (!active) return;
+        setGatewayError("");
+        try {
+          const statusResponse = await gatewayFetch("/v1/vault/status", {
+            method: "GET",
+          });
+          const statusPayload = await statusResponse.json().catch(() => null);
+          if (!statusResponse.ok) {
+            if (statusResponse.status === 401 || statusResponse.status === 403) {
+              if (!active) return;
+              markGatewayUnauthenticated();
+              return;
+            }
+            throw new Error(
+              tr(
+                `Gateway 状态检查失败（HTTP ${statusResponse.status}）。`,
+                `Gateway status check failed (HTTP ${statusResponse.status}).`,
+              ),
+            );
+          }
+          const spacesResponse = await gatewayFetch("/v1/vault/spaces", {
+            method: "GET",
+          });
+          const spacesPayload = await spacesResponse.json().catch(() => null);
+          if (!spacesResponse.ok) {
+            if (spacesResponse.status === 401 || spacesResponse.status === 403) {
+              if (!active) return;
+              markGatewayUnauthenticated();
+              return;
+            }
+            throw new Error(
+              tr(
+                `Gateway 空间检查失败（HTTP ${spacesResponse.status}）。`,
+                `Gateway spaces check failed (HTTP ${spacesResponse.status}).`,
+              ),
+            );
+          }
+
+          const statusRoot =
+            statusPayload &&
+            typeof statusPayload === "object" &&
+            !Array.isArray(statusPayload)
+              ? (statusPayload as Record<string, unknown>)
+              : {};
+          const statusData =
+            statusRoot.data &&
+            typeof statusRoot.data === "object" &&
+            !Array.isArray(statusRoot.data)
+              ? (statusRoot.data as Record<string, unknown>)
+              : statusRoot;
+          const statusSession =
+            statusData.session &&
+            typeof statusData.session === "object" &&
+            !Array.isArray(statusData.session)
+              ? (statusData.session as Record<string, unknown>)
+              : null;
+          const rootSession =
+            statusRoot.session &&
+            typeof statusRoot.session === "object" &&
+            !Array.isArray(statusRoot.session)
+              ? (statusRoot.session as Record<string, unknown>)
+              : null;
+          const authFlag = [
+            statusData.authenticated,
+            statusRoot.authenticated,
+            statusSession?.authenticated,
+            rootSession?.authenticated,
+          ].find((value): value is boolean => typeof value === "boolean");
+          const authenticated = authFlag === undefined ? true : authFlag === true;
+          if (!authenticated) {
+            if (!active) return;
+            markGatewayUnauthenticated();
+            return;
+          }
+
+          const rawUser =
+            statusData.user ??
+            statusRoot.user ??
+            statusSession?.user ??
+            rootSession?.user ??
+            null;
+          let nextUser: AuthUser | null = null;
+          if (rawUser && typeof rawUser === "object" && !Array.isArray(rawUser)) {
+            const candidate = rawUser as Record<string, unknown>;
+            if (typeof candidate.id === "string" && candidate.id) {
+              nextUser = {
+                id: candidate.id,
+                email:
+                  typeof candidate.email === "string" ? candidate.email : "",
+                display_name:
+                  typeof candidate.display_name === "string"
+                    ? candidate.display_name
+                    : "",
+              };
+            }
+          }
+          if (!nextUser) {
+            nextUser = {
+              id: "gateway-session",
+              email:
+                typeof statusData.email === "string" ? statusData.email : "",
+              display_name: tr("Gateway 统一会话", "Gateway Session"),
+            };
+          }
+
+          const spaceRoot =
+            spacesPayload &&
+            typeof spacesPayload === "object" &&
+            !Array.isArray(spacesPayload)
+              ? (spacesPayload as Record<string, unknown>)
+              : null;
+          const spaceCandidate = spaceRoot?.data ?? spaceRoot;
+          let spacesList: unknown[] | null = null;
+          if (Array.isArray(spaceCandidate)) {
+            spacesList = spaceCandidate;
+          } else if (
+            spaceCandidate &&
+            typeof spaceCandidate === "object" &&
+            !Array.isArray(spaceCandidate)
+          ) {
+            const record = spaceCandidate as Record<string, unknown>;
+            if (Array.isArray(record.spaces)) spacesList = record.spaces;
+            else if (Array.isArray(record.items)) spacesList = record.items;
+          }
+          const spacesCount = spacesList ? spacesList.length : null;
+          if (!active) return;
+          setOwnerCsrf("", nextUser.id);
+          setUser(nextUser);
+          setReady(true);
+          setGatewaySpacesCount(spacesCount);
+          setGatewayView({
+            authenticated: true,
+            detail: tr(
+              `Gateway 统一会话已连接（${gatewayBaseUrl()}）。`,
+              `Gateway unified session connected (${gatewayBaseUrl()}).`,
+            ),
+          });
+        } catch (reason) {
+          if (!active) return;
+          setOwnerCsrf("", "");
+          setUser(null);
+          setReady(false);
+          setGatewayError(
+            reason instanceof Error
+              ? localizeServerText(reason.message, locale)
+              : tr(
+                  "无法连接到 Gateway 统一入口，请确认 Gateway 已启动。",
+                  "Unable to reach the Gateway. Please ensure it is running.",
+                ),
+          );
+          setGatewayView({
+            authenticated: false,
+            detail: tr(
+              "Gateway 统一会话不可用。",
+              "Gateway unified session is unavailable.",
+            ),
+          });
+        } finally {
+          if (active) setChecking(false);
+        }
+      };
+      gatewayRefreshRef.current = () => {
+        setChecking(true);
+        void loadGatewaySession();
+      };
+      void loadGatewaySession();
+      const expire = () => {
+        setOwnerCsrf("", "");
+        setUser(null);
+        setReady(false);
+        void loadGatewaySession();
+      };
+      const onFocus = () => {
+        if (userIdRef.current) void loadGatewaySession();
+      };
+      window.addEventListener("vault-session-expired", expire);
+      window.addEventListener("focus", onFocus);
+      return () => {
+        active = false;
+        gatewayRefreshRef.current = () => {};
+        window.removeEventListener("vault-session-expired", expire);
+        window.removeEventListener("focus", onFocus);
+      };
+    }
     const url = new URL(window.location.href);
     const isHandoffRoute =
       url.pathname === "/auth/handoff" || url.searchParams.has("handoff_code");
@@ -321,7 +532,14 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
       window.removeEventListener("vault-session-expired", expire);
       window.removeEventListener("focus", onFocus);
     };
-  }, [applyAuthenticatedSession, syncSessionState]);
+  }, [
+    applyAuthenticatedSession,
+    syncSessionState,
+    gatewayMode,
+    directFallback,
+    locale,
+    tr,
+  ]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -610,7 +828,11 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
         </div>
         <div className="auth-card auth-checking">
           <img className="auth-brand-logo" src={memoLogoBlue} alt="Memo Agent Vault" />
-          <p className="subtle">{tr("正在检查登录状态…", "Checking session status…")}</p>
+          <p className="subtle">
+            {gatewayMode && !directFallback
+              ? tr("正在检查 Gateway 统一会话…", "Checking Gateway unified session…")
+              : tr("正在检查登录状态…", "Checking session status…")}
+          </p>
         </div>
       </main>
     );
@@ -619,8 +841,121 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
   if (ready) {
     return (
       <AuthSessionContext.Provider key={user?.id ?? "demo"} value={{ user, logout }}>
+        {gatewayMode && !directFallback && (
+          <div
+            role="status"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 12,
+              padding: "8px 16px",
+              fontSize: 13,
+              background: "#eef6ff",
+              borderBottom: "1px solid #cfe4fb",
+              color: "#14508c",
+            }}
+          >
+            <span>
+              {tr(
+                `Gateway 统一会话已连接：${gatewayBaseUrl()}`,
+                `Gateway unified session connected: ${gatewayBaseUrl()}`,
+              )}
+              {gatewaySpacesCount !== null
+                ? tr(
+                    ` · 可访问空间 ${gatewaySpacesCount} 个`,
+                    ` · ${gatewaySpacesCount} accessible space(s)`,
+                  )
+                : ""}
+            </span>
+            <button
+              type="button"
+              className="auth-inline-link"
+              onClick={() => {
+                setDirectFallback(true);
+                setChecking(true);
+              }}
+            >
+              {tr("切换到直连 Vault", "Switch to direct Vault")}
+            </button>
+          </div>
+        )}
         {children}
       </AuthSessionContext.Provider>
+    );
+  }
+
+  if (gatewayMode && !directFallback) {
+    return (
+      <main className="owner-login">
+        <AuthBackgroundWaves />
+        <div className="auth-lang-corner">
+          <LanguageSwitch />
+        </div>
+        <div className="auth-card" role="region" aria-label={tr("Gateway 统一会话", "Gateway Unified Session")}>
+          <div className="auth-card-accent" aria-hidden="true" />
+          <div className="auth-header">
+            <img className="auth-brand-logo" src={memoLogoBlue} alt="Memo Agent Vault" />
+            <div className="auth-header-text">
+              <h1>{tr("Gateway 统一会话", "Gateway Unified Session")}</h1>
+              <p className="subtle">
+                {tr(
+                  "当前使用 Gateway 统一访问模式（VITE_VAULT_GATEWAY_MODE=gateway）",
+                  "Running in Gateway unified access mode (VITE_VAULT_GATEWAY_MODE=gateway)",
+                )}
+              </p>
+            </div>
+          </div>
+          <p className="subtle" style={{ wordBreak: "break-all" }}>
+            Gateway Base URL: {gatewayBaseUrl() || "(same origin)"}
+          </p>
+          <p role="status">
+            {gatewayError ||
+              gatewayView?.detail ||
+              tr(
+                "正在确认 Gateway 统一会话状态。",
+                "Verifying Gateway unified session status.",
+              )}
+          </p>
+          {gatewayView?.authenticated === false && (
+            <p className="subtle">
+              {tr(
+                "Gateway 模式不会向直连 Vault 发送未授权业务请求。请先在 Gateway 完成统一登录；如需使用历史直连 Vault 账号密码登录，请显式切换到直连模式。",
+                "Gateway mode does not send unauthorized business requests to direct Vault. Sign in through the Gateway first, or explicitly switch to direct mode to use legacy Vault credentials.",
+              )}
+            </p>
+          )}
+          <div className="auth-form">
+            <button
+              type="button"
+              className="primary-button auth-submit"
+              onClick={() => {
+                setChecking(true);
+                gatewayRefreshRef.current();
+              }}
+            >
+              {tr("重新检查 Gateway 会话", "Re-check Gateway session")}
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => {
+                setGatewayError("");
+                setDirectFallback(true);
+                setChecking(true);
+              }}
+            >
+              {tr("切换到直连 Vault 登录", "Switch to direct Vault sign-in")}
+            </button>
+          </div>
+          <p className="auth-forgot-hint">
+            {tr(
+              "直连登录仅作为回退入口，切换后才会访问 /api/v1/auth/session 等直连 Vault 接口。",
+              "Direct sign-in is a fallback only. Direct Vault endpoints such as /api/v1/auth/session are contacted only after you switch.",
+            )}
+          </p>
+        </div>
+      </main>
     );
   }
 
@@ -632,6 +967,42 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
       </div>
       <div className="auth-card">
         <div className="auth-card-accent" aria-hidden="true" />
+        {gatewayMode && directFallback && (
+          <div
+            role="status"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              padding: "8px 12px",
+              marginBottom: 12,
+              borderRadius: 8,
+              fontSize: 13,
+              background: "#f5f7fa",
+              border: "1px solid #dce3ec",
+              color: "#4a5568",
+            }}
+          >
+            <span>
+              {tr(
+                "当前为直连 Vault 登录回退模式。",
+                "Using direct Vault sign-in fallback mode.",
+              )}
+            </span>
+            <button
+              type="button"
+              className="auth-inline-link"
+              onClick={() => {
+                setError("");
+                setDirectFallback(false);
+                setChecking(true);
+              }}
+            >
+              {tr("返回 Gateway 统一会话", "Back to Gateway session")}
+            </button>
+          </div>
+        )}
         <div className="auth-header">
           <img className="auth-brand-logo" src={memoLogoBlue} alt="Memo Agent Vault" />
           <div className="auth-header-text">

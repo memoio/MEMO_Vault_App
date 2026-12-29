@@ -21,6 +21,12 @@ from everos.entrypoints.memo_vault.app import (
     GatewayOnlyDirectAccessMiddleware,
     app as vault_app,
 )
+from everos.entrypoints.memo_vault.adapter import EverOSMemoryRecord
+from everos.entrypoints.memo_vault.auth import (
+    OwnerSecurity,
+    hash_password,
+    install_owner_security,
+)
 from everos.entrypoints.memo_vault.gateway_integration.canonical import (
     canonical_sha256,
     sha256_hex,
@@ -43,6 +49,7 @@ from everos.entrypoints.memo_vault.gateway_integration.ops_grants_external impor
     ensure_grant_meta_schema,
 )
 from everos.entrypoints.memo_vault.gateway_integration.ops_spaces_extra import (
+    ALLOWED_ACCOUNT_LINK_AUTH_PATHS,
     DIRECT_ACCESS_DISABLED_CODE,
     DirectAccessGuard,
     assert_agent_space_access,
@@ -64,6 +71,7 @@ from everos.entrypoints.memo_vault.storage import VaultStore
 from everos.infra.memo_vault_gateway import GatewayRepository
 
 ENV = "did-testnet"
+LEGACY_PASSWORD = "LegacyPass123!"
 MEMO_DID_A = "did:memo:bsc:97:1111111111111111111111111111111111111111:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 MEMO_DID_B = "did:memo:bsc:97:1111111111111111111111111111111111111111:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 AGENT_CODEX = "did:memo:agent:bsc:97:2222222222222222222222222222222222222222:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
@@ -157,17 +165,19 @@ def create_legacy_account(
     user_id: str,
     email: str,
     display_name: str,
+    password: str = LEGACY_PASSWORD,
 ) -> tuple[VaultStore, str]:
     root_store: VaultStore = env["root_store"]
     data_dir: Path = env["data_dir"]
     namespace = uuid.uuid4().hex
     now_iso = "2025-01-01T00:00:00Z"
+    password_hash = hash_password(password)
     with root_store.connect() as db:
         db.execute(
             """INSERT INTO vault_email_users
                (id, email, password_hash, display_name, created_at, last_login_at)
-               VALUES (?, ?, '!legacy_test', ?, ?, ?)""",
-            (user_id, email, display_name, now_iso, now_iso),
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (user_id, email, password_hash, display_name, now_iso, now_iso),
         )
         db.execute(
             "INSERT INTO vault_user_spaces (user_id, namespace) VALUES (?, ?)",
@@ -344,9 +354,15 @@ def test_t01_account_link_full_lifecycle_zero_data_loss(env: dict[str, Any]):
     assert preview["pre_link_counts"] == EXPECTED_LEGACY_COUNTS
     assert preview["holder_confirmation_required"] is True
     assert preview["expires_in_seconds"] == 900
+    assert "confirmation_code" not in preview
+    assert preview["legacy_vault_user_id"] == "usr_legacy_001"
+    assert preview["verification_methods"] == [
+        "legacy_password",
+        "legacy_session_approval",
+    ]
+    assert preview["expires_at"].endswith("Z")
 
     challenge_id = preview["challenge_id"]
-    confirmation_code = preview["confirmation_code"]
 
     with root_store.connect() as db:
         challenge_row = db.execute(
@@ -373,20 +389,46 @@ def test_t01_account_link_full_lifecycle_zero_data_loss(env: dict[str, Any]):
         claims_a,
         {
             "challenge_id": challenge_id,
-            "confirmation_code": confirmation_code,
+            "legacy_email": "legacy001@example.com",
+            "legacy_password": LEGACY_PASSWORD,
             "holder_confirmed": False,
         },
     )
-    wrong_code = "000000" if confirmation_code != "000000" else "111111"
     expect_error(
         403,
-        "ACCOUNT_LINK_CODE_MISMATCH",
+        "LEGACY_IDENTITY_VERIFICATION_REQUIRED",
         op_account_link_confirm,
         store,
         claims_a,
         {
             "challenge_id": challenge_id,
-            "confirmation_code": wrong_code,
+            "confirmation_code": "000000",
+            "holder_confirmed": True,
+        },
+    )
+    expect_error(
+        403,
+        "LEGACY_IDENTITY_VERIFICATION_FAILED",
+        op_account_link_confirm,
+        store,
+        claims_a,
+        {
+            "challenge_id": challenge_id,
+            "legacy_email": "legacy001@example.com",
+            "legacy_password": "wrong-password",
+            "holder_confirmed": True,
+        },
+    )
+    expect_error(
+        403,
+        "LEGACY_IDENTITY_VERIFICATION_FAILED",
+        op_account_link_confirm,
+        store,
+        claims_a,
+        {
+            "challenge_id": challenge_id,
+            "legacy_email": "other@example.com",
+            "legacy_password": LEGACY_PASSWORD,
             "holder_confirmed": True,
         },
     )
@@ -399,7 +441,8 @@ def test_t01_account_link_full_lifecycle_zero_data_loss(env: dict[str, Any]):
         claims_b,
         {
             "challenge_id": challenge_id,
-            "confirmation_code": confirmation_code,
+            "legacy_email": "legacy001@example.com",
+            "legacy_password": LEGACY_PASSWORD,
             "holder_confirmed": True,
         },
     )
@@ -409,7 +452,8 @@ def test_t01_account_link_full_lifecycle_zero_data_loss(env: dict[str, Any]):
         claims_a,
         {
             "challenge_id": challenge_id,
-            "confirmation_code": confirmation_code,
+            "legacy_email": "LEGACY001@Example.com",
+            "legacy_password": LEGACY_PASSWORD,
             "holder_confirmed": True,
         },
     )
@@ -420,7 +464,15 @@ def test_t01_account_link_full_lifecycle_zero_data_loss(env: dict[str, Any]):
     assert confirmed["counts_preserved"] is True
     assert confirmed["zero_data_loss"] is True
     assert confirmed["confirmed_at"] is not None
+    assert confirmed["verified_via"] == "legacy_password"
+    linked_space_id = confirmed["linked_space_id"]
+    assert confirmed["linked_project_ids"]
     link_id = confirmed["link_id"]
+    linked_space = store.get_space(ENV, linked_space_id)
+    assert linked_space is not None
+    assert linked_space["platform"] == "memo_vault_legacy"
+    assert linked_space["client_space_key"] == "legacy:usr_legacy_001"
+    assert linked_space["status"] == "active"
 
     # 挑战令牌一次性消费，重放被拒绝。
     expect_error(
@@ -431,7 +483,8 @@ def test_t01_account_link_full_lifecycle_zero_data_loss(env: dict[str, Any]):
         claims_a,
         {
             "challenge_id": challenge_id,
-            "confirmation_code": confirmation_code,
+            "legacy_email": "legacy001@example.com",
+            "legacy_password": LEGACY_PASSWORD,
             "holder_confirmed": True,
         },
     )
@@ -483,9 +536,13 @@ def test_t01_account_link_full_lifecycle_zero_data_loss(env: dict[str, Any]):
     assert unlinked["status"] == "unlinked"
     assert unlinked["unlinked_at"] is not None
     assert unlinked["historical_data_deleted"] is False
+    assert unlinked["archived_space_id"] == linked_space_id
     assert unlinked["after_unlink_counts"] == EXPECTED_LEGACY_COUNTS
     assert unlinked["counts_preserved"] is True
     assert snapshot_legacy_counts(legacy_tenant.database_path) == EXPECTED_LEGACY_COUNTS
+    archived = store.get_space(ENV, linked_space_id)
+    assert archived is not None
+    assert archived["status"] == "archived"
 
     # 过期挑战令牌被拒绝。
     preview_expired, _ = op_account_link_preview(
@@ -504,7 +561,8 @@ def test_t01_account_link_full_lifecycle_zero_data_loss(env: dict[str, Any]):
         claims_a,
         {
             "challenge_id": preview_expired["challenge_id"],
-            "confirmation_code": preview_expired["confirmation_code"],
+            "legacy_email": "legacy001@example.com",
+            "legacy_password": LEGACY_PASSWORD,
             "holder_confirmed": True,
         },
     )
@@ -518,13 +576,18 @@ def test_t01_account_link_full_lifecycle_zero_data_loss(env: dict[str, Any]):
         claims_a,
         {
             "challenge_id": preview_again["challenge_id"],
-            "confirmation_code": preview_again["confirmation_code"],
+            "legacy_email": "legacy001@example.com",
+            "legacy_password": LEGACY_PASSWORD,
             "holder_confirmed": True,
         },
     )
     assert relinked["status"] == "linked"
+    assert relinked["linked_space_id"] == linked_space_id
     assert relinked["counts_preserved"] is True
     assert snapshot_legacy_counts(legacy_tenant.database_path) == EXPECTED_LEGACY_COUNTS
+    reactivated = store.get_space(ENV, linked_space_id)
+    assert reactivated is not None
+    assert reactivated["status"] == "active"
 
     status_final, _ = op_account_link_status(store, claims_a, {})
     statuses = [row["status"] for row in status_final["items"]]
@@ -955,9 +1018,11 @@ def test_t04_direct_access_guard(monkeypatch: pytest.MonkeyPatch):
         "/api/v1/integrations/gateway/capabilities?contract_version=1",
         "/api/v1/integrations/gateway/requests",
         "/api/v1/integrations/gateway",
+        "/api/v1/auth/account-link/approve",
         "/health",
         "/healthz",
     ]
+    assert "/api/v1/auth/account-link/approve" in ALLOWED_ACCOUNT_LINK_AUTH_PATHS
 
     # 默认 enforce=False：全部放行，不破坏现有直连模式。
     for path in blocked_paths + allowed_paths:
@@ -1115,7 +1180,9 @@ class _RouteSigner:
         )
 
 
-def _make_gateway_app(env: dict[str, Any]) -> tuple[FastAPI, _RouteSigner]:
+def _make_gateway_app(
+    env: dict[str, Any], *, adapter: Any | None = None
+) -> tuple[FastAPI, _RouteSigner]:
     signer = _RouteSigner()
     config = GatewayIntegrationConfig(
         enabled=True,
@@ -1129,6 +1196,8 @@ def _make_gateway_app(env: dict[str, Any]) -> tuple[FastAPI, _RouteSigner]:
     )
     mini_app = FastAPI()
     mini_app.state.vault_store = env["root_store"]
+    if adapter is not None:
+        mini_app.state.everos_adapter = adapter
     install_gateway_integration(mini_app, config=config)
     mini_app.include_router(gateway_router, prefix="/api/v1")
     return mini_app, signer
@@ -1395,6 +1464,11 @@ def test_w2d_http_routes_capabilities_authorize_and_account_link_lifecycle(
         assert preview["conflict"] is False
         assert preview["pre_link_counts"] == EXPECTED_LEGACY_COUNTS
         assert preview["holder_confirmation_required"] is True
+        assert "confirmation_code" not in preview
+        assert preview["verification_methods"] == [
+            "legacy_password",
+            "legacy_session_approval",
+        ]
 
         r_confirm, _ = _signed_exec(
             client,
@@ -1403,7 +1477,8 @@ def test_w2d_http_routes_capabilities_authorize_and_account_link_lifecycle(
             resource=preview_resource,
             input_data={
                 "challenge_id": preview["challenge_id"],
-                "confirmation_code": preview["confirmation_code"],
+                "legacy_email": "w2d_legacy@example.com",
+                "legacy_password": LEGACY_PASSWORD,
                 "holder_confirmed": True,
             },
             account_id="gw_acct_w2d",
@@ -1413,6 +1488,8 @@ def test_w2d_http_routes_capabilities_authorize_and_account_link_lifecycle(
         assert confirmed["status"] == "linked"
         assert confirmed["counts_preserved"] is True
         assert confirmed["zero_data_loss"] is True
+        assert confirmed["linked_space_id"]
+        assert confirmed["linked_project_ids"]
         link_id = confirmed["link_id"]
 
         r_status, _ = _signed_exec(
@@ -1739,3 +1816,791 @@ def test_w2d_gateway_only_direct_access_middleware_end_to_end(
             assert not (
                 r_allowed.status_code == 403 and r_allowed.json() == blocked_body
             )
+        # 历史账号本人审批端点在直连收口开启时不被 T04 守卫拦截。
+        r_approve = client.post(
+            "/api/v1/auth/account-link/approve",
+            json={"challenge_id": "alinkc_not_logged_in"},
+        )
+        assert not (
+            r_approve.status_code == 403 and r_approve.json() == blocked_body
+        )
+        assert r_approve.status_code in {401, 403, 404, 409}
+
+
+# --- W5A：历史账号独立认证、真实租户数据访问与解绑隔离 ---
+
+
+class _HistoryEverOSAdapter:
+    """只读模拟 EverOS 规范记忆索引，用于验证 memory.list 真实读取历史记忆。"""
+
+    def __init__(self, records: list[EverOSMemoryRecord]) -> None:
+        self.memories = {record.memory_id: record for record in records}
+
+    async def list_user_memories(
+        self,
+        *,
+        app_id: str,
+        project_id: str,
+        user_id: str,
+        memory_type: str,
+    ) -> list[EverOSMemoryRecord]:
+        return [
+            record
+            for record in self.memories.values()
+            if record.memory_type == memory_type
+        ]
+
+
+def _make_auth_app(env: dict[str, Any], adapter: Any | None = None) -> FastAPI:
+    auth_app = FastAPI()
+    auth_app.state.vault_store = env["root_store"]
+    auth_app.state.everos_adapter = adapter or _HistoryEverOSAdapter([])
+    auth_app.state.owner_security = OwnerSecurity(
+        env["data_dir"], store=env["root_store"]
+    )
+    install_owner_security(auth_app)
+    return auth_app
+
+
+def _login_legacy_client(
+    auth_app: FastAPI, *, email: str, password: str = LEGACY_PASSWORD
+) -> tuple[TestClient, str]:
+    client = TestClient(auth_app, base_url="http://127.0.0.1:8765")
+    client.__enter__()
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": password},
+    )
+    assert response.status_code == 200
+    return client, str(response.json()["csrf_token"])
+
+
+def _seed_historical_business_records(
+    tenant_store: VaultStore,
+    *,
+    project_id: str,
+    tag: str,
+) -> dict[str, Any]:
+    """在历史租户库预置项目、正式记忆、待审核候选、原始资料、授权与采集记录。"""
+    ensure_artifact_schema(tenant_store)
+    ensure_grant_meta_schema(tenant_store)
+    memory_ids = [f"mem_hist_{tag}_{idx}" for idx in range(2)]
+    candidate_id = f"cand_hist_{tag}"
+    artifact_id = f"art_hist_{tag}"
+    grant_ids = [f"grant_hist_{tag}_{idx}" for idx in range(2)]
+    record_id = f"rec_hist_{tag}"
+    with tenant_store.connect() as db:
+        for idx, memory_id in enumerate(memory_ids):
+            db.execute(
+                """INSERT INTO memories
+                   (id, everos_memory_id, namespace, kind, memory_type, status,
+                    revision, evidence_kind, external_use, origin,
+                    lifecycle_status, confirmed_at)
+                   VALUES (?, ?, ?, 'fact', 'atomic_fact', 'confirmed', 1,
+                           'none', 'ask', 'import', 'active',
+                           '2025-01-01T00:00:00Z')""",
+                (memory_id, f"everos_hist_{tag}_{idx}", project_id),
+            )
+        batch_id = f"batch_hist_{tag}"
+        db.execute(
+            """INSERT INTO import_batches
+               (id, source_name, file_sha256, status, app_id, project_id,
+                user_id, agent_id)
+               VALUES (?, 'legacy-history', ?, 'completed', 'app', ?, 'usr_legacy',
+                       'agent_legacy')""",
+            (batch_id, f"sha_hist_{tag}", project_id),
+        )
+        db.execute(
+            """INSERT INTO candidates
+               (id, batch_id, everos_scope, kind, memory_type, content, status,
+                origin, target_project_id)
+               VALUES (?, ?, ?, 'fact', 'atomic_fact', 'historical pending candidate',
+                       'pending', 'import', ?)""",
+            (candidate_id, batch_id, project_id, project_id),
+        )
+        db.execute(
+            """INSERT INTO vault_artifact_versions
+               (artifact_id, version_id, space_id, project_id, kind, name,
+                media_type, byte_length, content_sha256, blob_relpath,
+                created_at, updated_at)
+               VALUES (?, 'v1', 'vs_legacy_old_space', ?, 'document', 'legacy.txt',
+                       'text/plain', '5', ?, '', '2025-01-01T00:00:00Z',
+                       '2025-01-01T00:00:00Z')""",
+            (artifact_id, project_id, "a" * 64),
+        )
+        for idx, grant_id in enumerate(grant_ids):
+            db.execute(
+                """INSERT INTO export_grants
+                   (id, token_hash, fingerprint, config_json, created_at,
+                    expires_at, revoked, consumed, version)
+                   VALUES (?, ?, ?, ?, '2025-01-01T00:00:00+00:00',
+                           '2099-01-01T00:00:00+00:00', 0, 0, 1)""",
+                (
+                    grant_id,
+                    f"tok_hist_{tag}_{idx}",
+                    f"fp_hist_{tag}_{idx}",
+                    json.dumps({"project_ids": [project_id]}),
+                ),
+            )
+        db.execute(
+            """INSERT INTO data_vault_records
+               (request_id, record_id, project_id, snapshot_sha256, title,
+                source_url, domain, capture_mode, capture_scope, unit_count,
+                html_relpath, html_sha256, html_bytes, payload_relpath,
+                captured_at, created_at)
+               VALUES (?, ?, ?, ?, 'Historical Page', 'https://legacy.example/page',
+                       'legacy.example', 'page', '', 1, 'data_vault/legacy.html',
+                       ?, 5, 'data_vault/legacy.json',
+                       '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')""",
+            (
+                f"req_hist_{tag}",
+                record_id,
+                project_id,
+                "b" * 64,
+                "c" * 64,
+            ),
+        )
+    return {
+        "memory_ids": memory_ids,
+        "candidate_id": candidate_id,
+        "artifact_id": artifact_id,
+        "grant_ids": grant_ids,
+        "record_id": record_id,
+    }
+
+
+def test_w5a_preview_has_no_confirmation_code_and_requires_independent_legacy_proof(
+    env: dict[str, Any],
+):
+    store: GatewayIntegrationStore = env["store"]
+    root_store: VaultStore = env["root_store"]
+    claims_a = make_claims(account_id="gw_acct_w5a", memo_did=MEMO_DID_A)
+    create_legacy_account(
+        env,
+        user_id="usr_w5a_legacy",
+        email="w5a_legacy@example.com",
+        display_name="W5A Legacy",
+    )
+
+    preview, _ = op_account_link_preview(
+        store, claims_a, {"legacy_vault_user_id": "usr_w5a_legacy"}
+    )
+    assert "confirmation_code" not in preview
+    assert preview["challenge_id"]
+    assert preview["legacy_vault_user_id"] == "usr_w5a_legacy"
+    assert preview["verification_methods"] == [
+        "legacy_password",
+        "legacy_session_approval",
+    ]
+    assert preview["pre_link_counts"] == {
+        "projects_count": 1,
+        "memories_count": 0,
+        "candidates_count": 0,
+        "grants_count": 0,
+        "artifacts_count": 0,
+    }
+    assert preview["expires_at"].endswith("Z")
+    challenge_id = preview["challenge_id"]
+
+    # 仅凭 preview 响应或旧 confirmation_code 无法确认关联。
+    payload_without_proof = {
+        "challenge_id": challenge_id,
+        "holder_confirmed": True,
+    }
+    expect_error(
+        403,
+        "LEGACY_IDENTITY_VERIFICATION_REQUIRED",
+        op_account_link_confirm,
+        store,
+        claims_a,
+        payload_without_proof,
+    )
+    expect_error(
+        403,
+        "LEGACY_IDENTITY_VERIFICATION_REQUIRED",
+        op_account_link_confirm,
+        store,
+        claims_a,
+        {
+            "challenge_id": challenge_id,
+            "confirmation_code": "123456",
+            "holder_confirmed": True,
+        },
+    )
+
+    # 错误历史密码、邮箱不匹配与随机 token 均失败。
+    expect_error(
+        403,
+        "LEGACY_IDENTITY_VERIFICATION_FAILED",
+        op_account_link_confirm,
+        store,
+        claims_a,
+        {
+            "challenge_id": challenge_id,
+            "legacy_email": "w5a_legacy@example.com",
+            "legacy_password": "not-the-password",
+            "holder_confirmed": True,
+        },
+    )
+    expect_error(
+        403,
+        "LEGACY_IDENTITY_VERIFICATION_FAILED",
+        op_account_link_confirm,
+        store,
+        claims_a,
+        {
+            "challenge_id": challenge_id,
+            "legacy_email": "someone-else@example.com",
+            "legacy_password": LEGACY_PASSWORD,
+            "holder_confirmed": True,
+        },
+    )
+    expect_error(
+        403,
+        "LEGACY_IDENTITY_VERIFICATION_FAILED",
+        op_account_link_confirm,
+        store,
+        claims_a,
+        {
+            "challenge_id": challenge_id,
+            "legacy_approval_token": "lat_forged_token_value",
+            "holder_confirmed": True,
+        },
+    )
+    with root_store.connect() as db:
+        row = db.execute(
+            """SELECT confirmation_code, approval_token_hash
+               FROM gateway_account_link_challenges WHERE challenge_id = ?""",
+            (challenge_id,),
+        ).fetchone()
+    assert row is not None
+    assert row["confirmation_code"] == ""
+    assert row["approval_token_hash"] is None
+
+
+def test_w5a_legacy_session_approval_endpoint_and_token_bound_to_holder(
+    env: dict[str, Any],
+):
+    store: GatewayIntegrationStore = env["store"]
+    root_store: VaultStore = env["root_store"]
+    claims_a = make_claims(account_id="gw_acct_w5a", memo_did=MEMO_DID_A)
+    create_legacy_account(
+        env,
+        user_id="usr_w5a_holder",
+        email="holder@example.com",
+        display_name="Holder",
+    )
+    create_legacy_account(
+        env,
+        user_id="usr_w5a_other",
+        email="other-holder@example.com",
+        display_name="Other Holder",
+    )
+    preview, _ = op_account_link_preview(
+        store, claims_a, {"legacy_vault_user_id": "usr_w5a_holder"}
+    )
+    challenge_id = preview["challenge_id"]
+    other_preview, _ = op_account_link_preview(
+        store, claims_a, {"legacy_vault_user_id": "usr_w5a_other"}
+    )
+    other_challenge_id = other_preview["challenge_id"]
+
+    auth_app = _make_auth_app(env)
+    holder_client, holder_csrf = _login_legacy_client(
+        auth_app, email="holder@example.com"
+    )
+    other_client, other_csrf = _login_legacy_client(
+        auth_app, email="other-holder@example.com"
+    )
+    try:
+        # 无 CSRF 的审批被既有 CSRF 校验拒绝。
+        no_csrf = holder_client.post(
+            "/api/v1/auth/account-link/approve",
+            json={"challenge_id": challenge_id},
+        )
+        assert no_csrf.status_code == 403
+        # 其他历史账号的登录态不能审批本账号挑战。
+        wrong_user = other_client.post(
+            "/api/v1/auth/account-link/approve",
+            json={"challenge_id": challenge_id},
+            headers={"X-Vault-CSRF": other_csrf},
+        )
+        assert wrong_user.status_code == 403
+        assert wrong_user.json()["detail"]["code"] == "LEGACY_IDENTITY_VERIFICATION_FAILED"
+
+        # 历史账号本人登录态审批签发一次性高熵 token，数据库仅存 SHA-256。
+        approved = holder_client.post(
+            "/api/v1/auth/account-link/approve",
+            json={"challenge_id": challenge_id},
+            headers={"X-Vault-CSRF": holder_csrf},
+        )
+        assert approved.status_code == 200
+        approved_payload = approved.json()
+        assert approved_payload["challenge_id"] == challenge_id
+        assert approved_payload["legacy_vault_user_id"] == "usr_w5a_holder"
+        token = approved_payload["legacy_approval_token"]
+        assert token and len(token) >= 32
+        assert approved_payload["verification_method"] == "legacy_session_approval"
+        with root_store.connect() as db:
+            row = db.execute(
+                """SELECT * FROM gateway_account_link_challenges
+                   WHERE challenge_id = ?""",
+                (challenge_id,),
+            ).fetchone()
+        assert row is not None
+        assert row["approval_token_hash"] == sha256_hex(token.encode("utf-8"))
+        assert row["approved_at"] is not None
+        assert row["approved_by_user_id"] == "usr_w5a_holder"
+        assert token not in json.dumps(dict(row))
+
+        # 他人历史账号审批得到的 token 不能用于本账号 challenge。
+        other_approved = other_client.post(
+            "/api/v1/auth/account-link/approve",
+            json={"challenge_id": other_challenge_id},
+            headers={"X-Vault-CSRF": other_csrf},
+        )
+        assert other_approved.status_code == 200
+        other_token = other_approved.json()["legacy_approval_token"]
+        expect_error(
+            403,
+            "LEGACY_IDENTITY_VERIFICATION_FAILED",
+            op_account_link_confirm,
+            store,
+            claims_a,
+            {
+                "challenge_id": challenge_id,
+                "legacy_approval_token": other_token,
+                "holder_confirmed": True,
+            },
+        )
+
+        confirmed, _ = op_account_link_confirm(
+            store,
+            claims_a,
+            {
+                "challenge_id": challenge_id,
+                "legacy_approval_token": token,
+                "holder_confirmed": True,
+            },
+        )
+        assert confirmed["status"] == "linked"
+        assert confirmed["verified_via"] == "legacy_session_approval"
+        assert confirmed["linked_space_id"]
+        # 已消费 challenge 不能再审批或确认。
+        consumed_approve = holder_client.post(
+            "/api/v1/auth/account-link/approve",
+            json={"challenge_id": challenge_id},
+            headers={"X-Vault-CSRF": holder_csrf},
+        )
+        assert consumed_approve.status_code == 409
+        assert consumed_approve.json()["detail"]["code"] == "ACCOUNT_LINK_CHALLENGE_CONSUMED"
+    finally:
+        holder_client.__exit__(None, None, None)
+        other_client.__exit__(None, None, None)
+
+
+def test_w5a_linked_legacy_space_reads_real_business_data_and_unlink_archives(
+    env: dict[str, Any],
+):
+    store: GatewayIntegrationStore = env["store"]
+    root_store: VaultStore = env["root_store"]
+    legacy_tenant, _namespace = create_legacy_account(
+        env,
+        user_id="usr_w5a_business",
+        email="business@example.com",
+        display_name="Business Owner",
+    )
+    extra_project = legacy_tenant.create_project(
+        name="Historical Project",
+        parent_project_id=None,
+        description="historical project",
+    )
+    project_id = str(extra_project["project_id"])
+    all_project_ids = {
+        str(project["project_id"]) for project in legacy_tenant.list_projects()
+    }
+    assert project_id in all_project_ids
+    seeded = _seed_historical_business_records(
+        legacy_tenant, project_id=project_id, tag="w5a"
+    )
+    counts_before = snapshot_legacy_counts(legacy_tenant.database_path)
+    assert counts_before["projects_count"] == len(all_project_ids)
+    assert counts_before["memories_count"] == 2
+    assert counts_before["candidates_count"] == 1
+    assert counts_before["artifacts_count"] == 1
+    assert counts_before["grants_count"] == 2
+
+    adapter = _HistoryEverOSAdapter(
+        [
+            EverOSMemoryRecord(
+                memory_id=f"everos_hist_w5a_{idx}",
+                memory_type="atomic_fact",
+                content=f"Historical memory content {idx}",
+                timestamp="2025-01-01T00:00:00Z",
+                metadata={},
+            )
+            for idx in range(2)
+        ]
+    )
+    mini_app, signer = _make_gateway_app(env, adapter=adapter)
+    with TestClient(mini_app) as client:
+        resource = {"owner_memo_did": MEMO_DID_A}
+        r_preview, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="account.link.preview",
+            resource=resource,
+            input_data={"legacy_vault_user_id": "usr_w5a_business"},
+            account_id="gw_acct_w5a_biz",
+        )
+        assert r_preview.status_code == 200
+        preview = r_preview.json()["result"]
+        assert "confirmation_code" not in preview
+        r_confirm, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="account.link.confirm",
+            resource=resource,
+            input_data={
+                "challenge_id": preview["challenge_id"],
+                "legacy_email": "business@example.com",
+                "legacy_password": LEGACY_PASSWORD,
+                "holder_confirmed": True,
+            },
+            account_id="gw_acct_w5a_biz",
+        )
+        assert r_confirm.status_code == 200
+        confirmed = r_confirm.json()["result"]
+        linked_space_id = confirmed["linked_space_id"]
+        link_id = confirmed["link_id"]
+        assert set(confirmed["linked_project_ids"]) == all_project_ids
+        assert linked_space_id
+
+        # space.list 应能看到指向历史账号的 active 空间。
+        r_spaces, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="space.list",
+            resource=resource,
+            input_data={"limit": 50},
+            account_id="gw_acct_w5a_biz",
+        )
+        assert r_spaces.status_code == 200
+        spaces = r_spaces.json()["result"]["items"]
+        linked_item = next(s for s in spaces if s["space_id"] == linked_space_id)
+        assert linked_item["platform"] == "memo_vault_legacy"
+        assert linked_item["client_space_key"] == "legacy:usr_w5a_business"
+        assert set(linked_item["project_ids"]) == all_project_ids
+
+        scoped_resource = {
+            "owner_memo_did": MEMO_DID_A,
+            "space_id": linked_space_id,
+        }
+
+        # project.list 读取历史租户项目。
+        r_projects, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="project.list",
+            resource=scoped_resource,
+            input_data={"limit": 100},
+            account_id="gw_acct_w5a_biz",
+            space_id=linked_space_id,
+        )
+        assert r_projects.status_code == 200
+        project_items = r_projects.json()["result"]["items"]
+        assert {item["project_id"] for item in project_items} == all_project_ids
+        assert "Historical Project" in {item["name"] for item in project_items}
+
+        # memory.list 读取历史正式记忆。
+        r_memories, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="memory.list",
+            resource={**scoped_resource, "project_id": project_id},
+            input_data={"status": "all", "limit": 100},
+            account_id="gw_acct_w5a_biz",
+            space_id=linked_space_id,
+        )
+        assert r_memories.status_code == 200
+        memory_items = r_memories.json()["result"]["items"]
+        assert {item["memory_id"] for item in memory_items} == set(seeded["memory_ids"])
+
+        # candidate.list 读取历史待审核候选。
+        r_candidates, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="candidate.list",
+            resource={**scoped_resource, "project_id": project_id},
+            input_data={"status": "pending", "limit": 100},
+            account_id="gw_acct_w5a_biz",
+            space_id=linked_space_id,
+        )
+        assert r_candidates.status_code == 200
+        candidate_items = r_candidates.json()["result"]["items"]
+        assert seeded["candidate_id"] in {
+            str(item["candidate_id"]) for item in candidate_items
+        }
+
+        # artifact.list 读取历史原始资料（即使旧 space_id 与 linked_space_id 不同）。
+        r_artifacts, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="artifact.list",
+            resource=scoped_resource,
+            input_data={"limit": 100},
+            account_id="gw_acct_w5a_biz",
+            space_id=linked_space_id,
+        )
+        assert r_artifacts.status_code == 200
+        artifact_items = r_artifacts.json()["result"]["items"]
+        assert seeded["artifact_id"] in {
+            item["artifact_id"] for item in artifact_items
+        }
+
+        # grant.list 读取历史授权。
+        r_grants, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="grant.list",
+            resource=scoped_resource,
+            input_data={"bucket": "all", "limit": 100},
+            account_id="gw_acct_w5a_biz",
+            space_id=linked_space_id,
+        )
+        assert r_grants.status_code == 200
+        grant_items = r_grants.json()["result"]["items"]
+        assert set(seeded["grant_ids"]) <= {
+            item["grant_id"] for item in grant_items
+        }
+
+        # capture.list 读取历史采集投递。
+        r_capture, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="capture.list",
+            resource={**scoped_resource, "project_id": project_id},
+            input_data={"limit": 100},
+            account_id="gw_acct_w5a_biz",
+            space_id=linked_space_id,
+        )
+        assert r_capture.status_code == 200
+        capture_items = r_capture.json()["result"]["items"]
+        assert seeded["record_id"] in {
+            item["record_id"] for item in capture_items
+        }
+
+        # 跨 Gateway 账号冲突：另一账号不能关联同一历史账号。
+        r_conflict, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="account.link.preview",
+            resource={"owner_memo_did": MEMO_DID_B},
+            input_data={"legacy_vault_user_id": "usr_w5a_business"},
+            memo_did=MEMO_DID_B,
+            owner_memo_did=MEMO_DID_B,
+            account_id="gw_acct_w5a_other",
+        )
+        assert r_conflict.status_code == 409
+        assert r_conflict.json()["code"] == "LEGACY_ACCOUNT_CONFLICT"
+
+        # 解除关联：空间归档，Gateway 后续访问 403 ACCOUNT_LINK_REVOKED。
+        r_unlink, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="account.link.unlink",
+            resource=resource,
+            input_data={"link_id": link_id},
+            account_id="gw_acct_w5a_biz",
+        )
+        assert r_unlink.status_code == 200
+        assert r_unlink.json()["result"]["status"] == "unlinked"
+        assert r_unlink.json()["result"]["archived_space_id"] == linked_space_id
+        archived_space = store.get_space(ENV, linked_space_id)
+        assert archived_space is not None
+        assert archived_space["status"] == "archived"
+
+        for op_id, scoped in (
+            ("project.list", scoped_resource),
+            (
+                "memory.list",
+                {**scoped_resource, "project_id": project_id},
+            ),
+            ("artifact.list", scoped_resource),
+            ("grant.list", scoped_resource),
+        ):
+            r_revoked, _ = _signed_exec(
+                client,
+                signer,
+                operation_id=op_id,
+                resource=scoped,
+                input_data={"limit": 100},
+                account_id="gw_acct_w5a_biz",
+                space_id=linked_space_id,
+            )
+            assert r_revoked.status_code == 403
+            assert r_revoked.json()["code"] == "ACCOUNT_LINK_REVOKED"
+        r_revoked_capture, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="capture.list",
+            resource={**scoped_resource, "project_id": project_id},
+            input_data={"limit": 100},
+            account_id="gw_acct_w5a_biz",
+            space_id=linked_space_id,
+        )
+        assert r_revoked_capture.status_code == 403
+        assert r_revoked_capture.json()["code"] == "ACCOUNT_LINK_REVOKED"
+
+        # 历史租户库所有业务数据 100% 保留、零删除。
+        assert snapshot_legacy_counts(legacy_tenant.database_path) == counts_before
+        with legacy_tenant.connect() as db:
+            assert {
+                str(row["id"])
+                for row in db.execute("SELECT id FROM memories").fetchall()
+            } == set(seeded["memory_ids"])
+            assert {
+                str(row["id"])
+                for row in db.execute("SELECT id FROM candidates").fetchall()
+            } == {seeded["candidate_id"]}
+            assert {
+                str(row["project_id"])
+                for row in db.execute("SELECT project_id FROM project_spaces").fetchall()
+            } >= all_project_ids
+            assert {
+                str(row["artifact_id"])
+                for row in db.execute(
+                    "SELECT artifact_id FROM vault_artifact_versions"
+                ).fetchall()
+            } == {seeded["artifact_id"]}
+            assert {
+                str(row["id"])
+                for row in db.execute("SELECT id FROM export_grants").fetchall()
+            } >= set(seeded["grant_ids"])
+            assert {
+                str(row["record_id"])
+                for row in db.execute("SELECT record_id FROM data_vault_records").fetchall()
+            } == {seeded["record_id"]}
+
+        # 原账号重新确认关联后同一空间再次激活并可读历史数据。
+        r_preview_again, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="account.link.preview",
+            resource=resource,
+            input_data={"legacy_vault_user_id": "usr_w5a_business"},
+            account_id="gw_acct_w5a_biz",
+        )
+        assert r_preview_again.status_code == 200
+        preview_again = r_preview_again.json()["result"]
+        r_relink, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="account.link.confirm",
+            resource=resource,
+            input_data={
+                "challenge_id": preview_again["challenge_id"],
+                "legacy_email": "business@example.com",
+                "legacy_password": LEGACY_PASSWORD,
+                "holder_confirmed": True,
+            },
+            account_id="gw_acct_w5a_biz",
+        )
+        assert r_relink.status_code == 200
+        relinked = r_relink.json()["result"]
+        assert relinked["linked_space_id"] == linked_space_id
+        reactivated = store.get_space(ENV, linked_space_id)
+        assert reactivated is not None
+        assert reactivated["status"] == "active"
+        r_projects_again, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="project.list",
+            resource=scoped_resource,
+            input_data={"limit": 100},
+            account_id="gw_acct_w5a_biz",
+            space_id=linked_space_id,
+        )
+        assert r_projects_again.status_code == 200
+        assert {item["project_id"] for item in r_projects_again.json()["result"]["items"]} == all_project_ids
+
+
+def test_w5a_explicit_legacy_tenant_path_maps_vault_user_space_and_resolves(
+    env: dict[str, Any],
+):
+    store: GatewayIntegrationStore = env["store"]
+    root_store: VaultStore = env["root_store"]
+    external_dir = env["data_dir"].parent / "external-legacy-tenant"
+    external_tenant = VaultStore(external_dir)
+    external_tenant.initialize()
+    GatewayRepository(external_tenant.database_path).initialize()
+    project = external_tenant.create_project(
+        name="External Legacy Project",
+        parent_project_id=None,
+        description="explicit path mapping",
+    )
+    project_id = str(project["project_id"])
+    password_hash = hash_password(LEGACY_PASSWORD)
+    with root_store.connect() as db:
+        db.execute(
+            """INSERT INTO vault_email_users
+               (id, email, password_hash, display_name, created_at, last_login_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                "usr_w5a_explicit",
+                "explicit@example.com",
+                password_hash,
+                "Explicit",
+                "2025-01-01T00:00:00Z",
+                "2025-01-01T00:00:00Z",
+            ),
+        )
+    claims = make_claims(account_id="gw_acct_w5a_ext", memo_did=MEMO_DID_A)
+    preview, _ = op_account_link_preview(
+        store,
+        claims,
+        {
+            "legacy_vault_user_id": "usr_w5a_explicit",
+            "legacy_tenant_db_path": str(external_tenant.database_path),
+        },
+    )
+    confirmed, _ = op_account_link_confirm(
+        store,
+        claims,
+        {
+            "challenge_id": preview["challenge_id"],
+            "legacy_email": "explicit@example.com",
+            "legacy_password": LEGACY_PASSWORD,
+            "holder_confirmed": True,
+        },
+    )
+    assert confirmed["linked_space_id"]
+    assert project_id in confirmed["linked_project_ids"]
+    with root_store.connect() as db:
+        mapping = db.execute(
+            "SELECT namespace FROM vault_user_spaces WHERE user_id = ?",
+            ("usr_w5a_explicit",),
+        ).fetchone()
+    assert mapping is not None
+    linked_space = store.get_space(ENV, confirmed["linked_space_id"])
+    assert linked_space is not None
+    assert linked_space["_namespace"] == str(mapping["namespace"])
+
+    mini_app, signer = _make_gateway_app(env)
+    with TestClient(mini_app) as client:
+        r_projects, _ = _signed_exec(
+            client,
+            signer,
+            operation_id="project.list",
+            resource={
+                "owner_memo_did": MEMO_DID_A,
+                "space_id": confirmed["linked_space_id"],
+            },
+            input_data={"limit": 100},
+            account_id="gw_acct_w5a_ext",
+            space_id=confirmed["linked_space_id"],
+        )
+        assert r_projects.status_code == 200
+        assert project_id in {
+            item["project_id"] for item in r_projects.json()["result"]["items"]
+        }

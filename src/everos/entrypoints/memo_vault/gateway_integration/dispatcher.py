@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from ..storage import VaultStore
 from ..tenancy import manager as tenant_manager
+from ..gateway_runtime import configure_gateway
 from .canonical import (
     canonical_json_bytes,
     canonical_sha256,
@@ -471,6 +472,7 @@ class GatewayDispatcher:
             op.operation_id: op for op in self._capabilities.operations
         }
         self._cached_gateway_client: GatewayServiceClient | None = None
+        self._tenant_override_apps: dict[str, FastAPI] = {}
 
     def _get_gateway_client(
         self, tenant_app: FastAPI | None = None
@@ -538,8 +540,41 @@ class GatewayDispatcher:
             return f"did:memo:account:{account_id}"
         return None
 
+    def _legacy_tenant_path_override(self, namespace: str) -> Path | None:
+        try:
+            with self.store.root_store.connect() as db:
+                row = db.execute(
+                    """SELECT db_path FROM gateway_legacy_tenant_paths
+                       WHERE namespace = ?""",
+                    (namespace,),
+                ).fetchone()
+        except sqlite3.OperationalError:
+            return None
+        if row is None or not str(row["db_path"] or "").strip():
+            return None
+        path = Path(str(row["db_path"])).resolve()
+        return path if path.is_file() else None
+
     def _tenant_app_for_namespace(self, namespace: str) -> FastAPI:
-        return tenant_manager(self.root_app).for_space(namespace)
+        override_path = self._legacy_tenant_path_override(namespace)
+        if override_path is None:
+            return tenant_manager(self.root_app).for_space(namespace)
+        cache_key = f"{namespace}:{override_path}"
+        cached = self._tenant_override_apps.get(cache_key)
+        if cached is not None:
+            return cached
+        store = VaultStore(override_path.parent)
+        store.database_path = override_path
+        store.evidence_dir = override_path.parent / "evidence"
+        store.data_vault_dir = override_path.parent / "data_vault"
+        app = FastAPI()
+        app.state.vault_store = store
+        app.state.everos_adapter = getattr(
+            self.root_app.state, "everos_adapter", None
+        )
+        configure_gateway(app, store, app.state.everos_adapter)
+        self._tenant_override_apps[cache_key] = app
+        return app
 
     def _tenant_store_for_namespace(self, namespace: str) -> VaultStore:
         return self._tenant_app_for_namespace(namespace).state.vault_store
@@ -568,6 +603,13 @@ class GatewayDispatcher:
                 message="Memory space not found.",
                 request_id=request_id,
             )
+        if str(space.get("status") or "active") != "active":
+            raise GatewayContractError(
+                status_code=403,
+                code="ACCOUNT_LINK_REVOKED",
+                message="Memory space is archived because its account link was revoked.",
+                request_id=request_id,
+            )
         if claims.actor_type != "service":
             ok, reason = self._check_space_access(
                 claims=claims, space=space, write_required=write_required
@@ -588,6 +630,8 @@ class GatewayDispatcher:
         space: dict[str, Any],
         write_required: bool,
     ) -> tuple[bool, str | None]:
+        if str(space.get("status") or "active") != "active":
+            return False, "ACCOUNT_LINK_REVOKED"
         owner_did = space["owner_memo_did"]
         caller_did = claims.memo_did or (
             f"did:memo:account:{claims.account_id}" if claims.account_id else None
@@ -1326,27 +1370,34 @@ class GatewayDispatcher:
                 message="Owner MEMO DID is required.",
                 request_id=req.request_id,
             )
-        link = self.store.get_memo_did_link(self.config.environment, owner_did)
-        if link is None:
-            if op == "capture.list":
-                return 200, {"items": [], "next_cursor": None}, []
-            raise GatewayContractError(
-                status_code=404,
-                code="DELIVERY_NOT_FOUND",
-                message="Delivery record not found.",
-                request_id=req.request_id,
+        requested_space_id = req.resource.space_id or claims.space_id
+        if requested_space_id:
+            space = self._require_space(
+                claims,
+                req.resource,
+                req.request_id,
+                write_required=(op == "capture.extract"),
             )
-        tenant_app = self._tenant_app_for_namespace(link["namespace"])
-        all_spaces = self.store.list_spaces(
-            environment=self.config.environment,
-            owner_memo_did=owner_did,
-            status="active",
-        )
-        if req.resource.space_id:
-            target_spaces = [
-                s for s in all_spaces if s["space_id"] == req.resource.space_id
-            ]
+            tenant_app = self._tenant_app_for_namespace(space["_namespace"])
+            all_spaces = [space]
+            target_spaces = [space]
         else:
+            link = self.store.get_memo_did_link(self.config.environment, owner_did)
+            if link is None:
+                if op == "capture.list":
+                    return 200, {"items": [], "next_cursor": None}, []
+                raise GatewayContractError(
+                    status_code=404,
+                    code="DELIVERY_NOT_FOUND",
+                    message="Delivery record not found.",
+                    request_id=req.request_id,
+                )
+            tenant_app = self._tenant_app_for_namespace(link["namespace"])
+            all_spaces = self.store.list_spaces(
+                environment=self.config.environment,
+                owner_memo_did=owner_did,
+                status="active",
+            )
             target_spaces = all_spaces
 
         if op == "capture.list":
@@ -1517,6 +1568,10 @@ class GatewayDispatcher:
             if space_id
             else None
         )
+        if space is not None and op in {"grant.list", "grant.audit"}:
+            space = self._require_space(
+                claims, req.resource, req.request_id, write_required=False
+            )
 
         # 解析租户应用
         tenant_app: FastAPI | None = None

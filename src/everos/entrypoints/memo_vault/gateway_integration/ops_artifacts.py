@@ -176,6 +176,14 @@ def _require_space_id(space: dict[str, Any], request_id: str) -> str:
     return space_id
 
 
+def _is_legacy_linked_space(space: dict[str, Any]) -> bool:
+    """是否为关联历史 Vault 账号后指向原租户库的空间。"""
+    return (
+        str(space.get("platform") or "") == "memo_vault_legacy"
+        or str(space.get("client_space_key") or "").startswith("legacy:")
+    )
+
+
 def _check_project_scope(
     *,
     space: dict[str, Any],
@@ -518,7 +526,10 @@ def _load_version_row(
             message="Artifact not found.",
             request_id=request_id,
         )
-    if str(rows[0]["space_id"]) != space_id:
+    if (
+        not _is_legacy_linked_space(space)
+        and str(rows[0]["space_id"]) != space_id
+    ):
         raise GatewayContractError(
             status_code=403,
             code="PERMISSION_DENIED",
@@ -591,8 +602,15 @@ def op_artifact_list(
     )
     ensure_artifact_schema(tenant_store)
 
-    clauses = ["space_id = ?"]
-    params: list[Any] = [space_id]
+    legacy_linked = _is_legacy_linked_space(space)
+    space_project_ids = [str(pid) for pid in (space.get("project_ids") or []) if pid]
+    if legacy_linked and space_project_ids:
+        placeholders = ",".join("?" for _ in space_project_ids)
+        clauses = [f"project_id IN ({placeholders})"]
+        params: list[Any] = list(space_project_ids)
+    else:
+        clauses = ["space_id = ?"]
+        params = [space_id]
     rows: list[sqlite3.Row] = []
     skip_query = False
     if project_id is not None:

@@ -21,6 +21,7 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from .canonical import utc_now_rfc3339
+from .canonical import sha256_hex
 from .schemas import (
     DelegationClaims,
     GatewayContractError,
@@ -58,10 +59,18 @@ CREATE TABLE IF NOT EXISTS gateway_account_link_challenges (
     owner_memo_did TEXT,
     legacy_vault_user_id TEXT NOT NULL,
     legacy_tenant_db_path TEXT NOT NULL,
-    confirmation_code TEXT NOT NULL,
+    confirmation_code TEXT NOT NULL DEFAULT '',
     expires_at REAL NOT NULL,
     consumed_at TEXT,
+    approval_token_hash TEXT,
+    approved_at TEXT,
+    approved_by_user_id TEXT,
     created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gateway_legacy_tenant_paths (
+    namespace TEXT PRIMARY KEY,
+    db_path TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_gateway_account_links_legacy
     ON gateway_account_links(legacy_vault_user_id, status);
@@ -82,8 +91,12 @@ class AccountLinkPreviewInput(StrictModel):
 
 class AccountLinkConfirmInput(StrictModel):
     challenge_id: IdStr
-    confirmation_code: IdStr
     holder_confirmed: bool = False
+    # 旧的 preview 明文 confirmation_code 仅保留字段兼容，绝不再参与认证。
+    confirmation_code: str | None = None
+    legacy_approval_token: str | None = None
+    legacy_email: str | None = None
+    legacy_password: str | None = None
 
 
 class AccountLinkUnlinkInput(StrictModel):
@@ -106,6 +119,21 @@ def ensure_account_link_tables(conn: sqlite3.Connection) -> None:
         stmt = statement.strip()
         if stmt:
             conn.execute(stmt)
+    present = {
+        str(row[1])
+        for row in conn.execute(
+            "PRAGMA table_info(gateway_account_link_challenges)"
+        ).fetchall()
+    }
+    for column, declaration in (
+        ("approval_token_hash", "TEXT"),
+        ("approved_at", "TEXT"),
+        ("approved_by_user_id", "TEXT"),
+    ):
+        if column not in present:
+            conn.execute(
+                f"ALTER TABLE gateway_account_link_challenges ADD COLUMN {column} {declaration}"
+            )
 
 
 def _parse_input(model_cls: type[Any], payload: Any, request_id: str) -> Any:
@@ -173,6 +201,196 @@ def _owner_memo_did(claims: DelegationClaims) -> str | None:
     if claims.owner_memo_did:
         return str(claims.owner_memo_did)
     return None
+
+
+def _space_owner_memo_did(
+    claims: DelegationClaims, fallback_owner_memo_did: str | None = None
+) -> str | None:
+    """解析与 dispatcher 一致的 Gateway 空间 owner DID。"""
+    if claims.owner_memo_did:
+        return str(claims.owner_memo_did)
+    if claims.memo_did:
+        return str(claims.memo_did)
+    if claims.account_id:
+        return f"did:memo:account:{claims.account_id}"
+    if fallback_owner_memo_did:
+        return str(fallback_owner_memo_did)
+    return None
+
+
+def _canonical_tenant_path(root_store: Any, namespace: str) -> Path:
+    if namespace == "legacy":
+        return Path(root_store.database_path)
+    return Path(root_store.data_dir) / "users" / namespace / "vault.sqlite3"
+
+
+def _lease_legacy_tenant(
+    root_store: Any,
+    db: sqlite3.Connection,
+    *,
+    legacy_vault_user_id: str,
+    explicit_path: str | None,
+    request_id: str,
+) -> tuple[str, Path]:
+    """解析历史账号真实 namespace，并把显式测试路径与租户库解析打通。"""
+    explicit = Path(explicit_path).resolve() if explicit_path else None
+    row = db.execute(
+        "SELECT namespace FROM vault_user_spaces WHERE user_id = ?",
+        (legacy_vault_user_id,),
+    ).fetchone()
+    namespace = str(row["namespace"]) if row is not None else None
+
+    if namespace is None:
+        if explicit is None:
+            raise GatewayContractError(
+                status_code=404,
+                code="LEGACY_TENANT_NOT_FOUND",
+                message="Legacy Vault account has no bound tenant space.",
+                request_id=request_id,
+            )
+        derived: str | None = None
+        try:
+            users_dir = (Path(root_store.data_dir) / "users").resolve()
+        except OSError:
+            users_dir = Path(root_store.data_dir) / "users"
+        if (
+            explicit.name == "vault.sqlite3"
+            and explicit.parent.parent == users_dir
+            and len(explicit.parent.name) == 32
+            and all(c in "0123456789abcdef" for c in explicit.parent.name)
+        ):
+            derived = explicit.parent.name
+        elif explicit == Path(root_store.database_path).resolve():
+            derived = "legacy"
+        namespace = derived or uuid.uuid4().hex
+        db.execute(
+            "INSERT OR IGNORE INTO vault_user_spaces (user_id, namespace) VALUES (?, ?)",
+            (legacy_vault_user_id, namespace),
+        )
+
+    canonical = _canonical_tenant_path(root_store, namespace)
+    tenant_path = explicit if explicit is not None and explicit.is_file() else canonical
+    if not tenant_path.is_file():
+        raise GatewayContractError(
+            status_code=404,
+            code="LEGACY_TENANT_NOT_FOUND",
+            message="Legacy Vault tenant database was not found.",
+            request_id=request_id,
+        )
+    tenant_path = tenant_path.resolve()
+    db.execute(
+        """INSERT INTO gateway_legacy_tenant_paths (namespace, db_path, updated_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(namespace) DO UPDATE SET
+               db_path = excluded.db_path,
+               updated_at = excluded.updated_at""",
+        (namespace, str(tenant_path), utc_now_rfc3339()),
+    )
+    return namespace, tenant_path
+
+
+def _legacy_project_ids(tenant_path: Path) -> list[str]:
+    """读取历史租户库 project_spaces 中的全部 project_id（去重保序）。"""
+    if not tenant_path.is_file():
+        return []
+    uri = f"{tenant_path.resolve().as_uri()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        tables = {
+            str(row["name"])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        if "project_spaces" not in tables:
+            return []
+        rows = conn.execute(
+            """SELECT project_id, parent_project_id
+               FROM project_spaces
+               ORDER BY CASE WHEN parent_project_id IS NULL OR parent_project_id = ''
+                             THEN 0 ELSE 1 END,
+                        created_at, project_id"""
+        ).fetchall()
+    finally:
+        conn.close()
+    project_ids: list[str] = []
+    seen: set[str] = set()
+    for row in rows:
+        project_id = str(row["project_id"])
+        if project_id and project_id not in seen:
+            seen.add(project_id)
+            project_ids.append(project_id)
+    return project_ids
+
+
+def _upsert_linked_space(
+    db: sqlite3.Connection,
+    *,
+    environment: str,
+    owner_memo_did: str,
+    legacy_vault_user_id: str,
+    legacy_namespace: str,
+    project_ids: list[str],
+    display_name: str,
+    description: str,
+    now_iso: str,
+) -> str:
+    """创建或重新激活指向历史租户 namespace 的 Gateway 空间。"""
+    client_space_key = f"legacy:{legacy_vault_user_id}"
+    root_project_id = project_ids[0] if project_ids else ""
+    project_ids_json = json.dumps(project_ids, separators=(",", ":"))
+    existing = db.execute(
+        """SELECT space_id FROM gateway_agent_spaces
+           WHERE environment = ? AND owner_memo_did = ? AND client_space_key = ?""",
+        (environment, owner_memo_did, client_space_key),
+    ).fetchone()
+    if existing is not None:
+        space_id = str(existing["space_id"])
+        db.execute(
+            """UPDATE gateway_agent_spaces
+               SET vault_user_id = ?, namespace = ?,
+                   platform = 'memo_vault_legacy',
+                   display_name = ?, description = ?,
+                   root_project_id = ?, project_ids_json = ?,
+                   revision = revision + 1, status = 'active', updated_at = ?
+               WHERE space_id = ?""",
+            (
+                legacy_vault_user_id,
+                legacy_namespace,
+                display_name,
+                description,
+                root_project_id,
+                project_ids_json,
+                now_iso,
+                space_id,
+            ),
+        )
+        return space_id
+    space_id = f"vs_legacy_{uuid.uuid4().hex[:12]}"
+    db.execute(
+        """INSERT INTO gateway_agent_spaces
+           (space_id, environment, owner_memo_did, vault_user_id, namespace,
+            client_space_key, platform, display_name, description, agent_did,
+            root_project_id, project_ids_json, revision, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'memo_vault_legacy', ?, ?, NULL, ?, ?, 1,
+                   'active', ?, ?)""",
+        (
+            space_id,
+            environment,
+            owner_memo_did,
+            legacy_vault_user_id,
+            legacy_namespace,
+            client_space_key,
+            display_name,
+            description,
+            root_project_id,
+            project_ids_json,
+            now_iso,
+            now_iso,
+        ),
+    )
+    return space_id
 
 
 def snapshot_legacy_counts(tenant_db_path: Path | str) -> dict[str, int]:
@@ -402,7 +620,6 @@ def op_account_link_preview(
     now_ts = time.time()
     expires_at = now_ts + CHALLENGE_TTL_SECONDS
     challenge_id = f"alinkc_{uuid.uuid4().hex}"
-    confirmation_code = f"{secrets.randbelow(1_000_000):06d}"
 
     root_store = store.root_store
     with root_store.connect() as db:
@@ -488,7 +705,7 @@ def op_account_link_preview(
                 owner_memo_did,
                 inp.legacy_vault_user_id,
                 str(tenant_path),
-                confirmation_code,
+                "",
                 expires_at,
                 now_iso,
             ),
@@ -496,18 +713,161 @@ def op_account_link_preview(
 
     result = {
         "challenge_id": challenge_id,
-        "confirmation_code": confirmation_code,
         "gateway_account_id": gateway_account_id,
         "owner_memo_did": owner_memo_did,
         "legacy_vault_user_id": inp.legacy_vault_user_id,
         "status": "pending",
         "conflict": False,
         "holder_confirmation_required": True,
+        "verification_methods": [
+            "legacy_password",
+            "legacy_session_approval",
+        ],
         "pre_link_counts": pre_counts,
         "expires_at": _iso_from_epoch(expires_at),
         "expires_in_seconds": CHALLENGE_TTL_SECONDS,
     }
     return result, _meter_events(claims, "account.link.preview")
+
+
+def _verification_required(request_id: str) -> None:
+    raise GatewayContractError(
+        status_code=403,
+        code="LEGACY_IDENTITY_VERIFICATION_REQUIRED",
+        message=(
+            "Independent legacy Vault account verification is required: provide "
+            "legacy_approval_token or legacy_email + legacy_password."
+        ),
+        request_id=request_id,
+    )
+
+
+def _verification_failed(request_id: str) -> None:
+    raise GatewayContractError(
+        status_code=403,
+        code="LEGACY_IDENTITY_VERIFICATION_FAILED",
+        message="Legacy Vault account identity verification failed.",
+        request_id=request_id,
+    )
+
+
+def _verify_legacy_identity(
+    db: sqlite3.Connection,
+    challenge: sqlite3.Row,
+    inp: AccountLinkConfirmInput,
+    request_id: str,
+) -> str:
+    """仅接受独立历史账号审批令牌或历史账号邮箱+密码，旧确认码一律拒绝。"""
+    legacy_vault_user_id = str(challenge["legacy_vault_user_id"])
+    token = (inp.legacy_approval_token or "").strip()
+    email = (inp.legacy_email or "").strip()
+    password = inp.legacy_password or ""
+
+    if token:
+        stored_hash = challenge["approval_token_hash"]
+        approved_by = challenge["approved_by_user_id"]
+        if (
+            not stored_hash
+            or not approved_by
+            or str(approved_by) != legacy_vault_user_id
+            or not hmac.compare_digest(
+                str(stored_hash), sha256_hex(token.encode("utf-8"))
+            )
+        ):
+            _verification_failed(request_id)
+        return "legacy_session_approval"
+
+    if email and password:
+        user = db.execute(
+            """SELECT id, email, password_hash
+               FROM vault_email_users WHERE id = ?""",
+            (legacy_vault_user_id,),
+        ).fetchone()
+        if user is None:
+            _verification_failed(request_id)
+        stored_email = str(user["email"] or "").strip().lower()
+        if not hmac.compare_digest(stored_email, email.lower()):
+            _verification_failed(request_id)
+        from ..auth import verify_password
+
+        if not verify_password(password, str(user["password_hash"] or "")):
+            _verification_failed(request_id)
+        return "legacy_password"
+
+    _verification_required(request_id)
+    return ""
+
+
+def approve_account_link_challenge(
+    root_store: Any,
+    *,
+    challenge_id: str,
+    approved_by_user_id: str,
+    request_id: str = "",
+) -> dict[str, Any]:
+    """由已登录的历史 Vault 账号本人签发一次性高熵 legacy_approval_token。"""
+    now_iso = utc_now_rfc3339()
+    now_ts = time.time()
+    with root_store.connect() as db:
+        ensure_account_link_tables(db)
+        db.commit()
+        db.execute("BEGIN IMMEDIATE")
+        challenge = db.execute(
+            """SELECT * FROM gateway_account_link_challenges
+               WHERE challenge_id = ?""",
+            (challenge_id,),
+        ).fetchone()
+        if challenge is None:
+            raise GatewayContractError(
+                status_code=404,
+                code="ACCOUNT_LINK_CHALLENGE_NOT_FOUND",
+                message="Account link challenge was not found.",
+                request_id=request_id,
+            )
+        if challenge["consumed_at"] is not None:
+            raise GatewayContractError(
+                status_code=409,
+                code="ACCOUNT_LINK_CHALLENGE_CONSUMED",
+                message="Account link challenge has already been consumed.",
+                request_id=request_id,
+            )
+        if float(challenge["expires_at"]) <= now_ts:
+            raise GatewayContractError(
+                status_code=409,
+                code="ACCOUNT_LINK_CHALLENGE_EXPIRED",
+                message="Account link challenge has expired.",
+                request_id=request_id,
+            )
+        legacy_vault_user_id = str(challenge["legacy_vault_user_id"])
+        if str(approved_by_user_id) != legacy_vault_user_id:
+            raise GatewayContractError(
+                status_code=403,
+                code="LEGACY_IDENTITY_VERIFICATION_FAILED",
+                message=(
+                    "Only the logged-in legacy Vault account holder can approve "
+                    "this account link challenge."
+                ),
+                request_id=request_id,
+            )
+        token = f"lat_{secrets.token_urlsafe(32)}"
+        token_hash = sha256_hex(token.encode("utf-8"))
+        db.execute(
+            """UPDATE gateway_account_link_challenges
+               SET approval_token_hash = ?, approved_at = ?,
+                   approved_by_user_id = ?
+               WHERE challenge_id = ?""",
+            (token_hash, now_iso, approved_by_user_id, challenge_id),
+        )
+        expires_at = float(challenge["expires_at"])
+    return {
+        "challenge_id": challenge_id,
+        "legacy_vault_user_id": legacy_vault_user_id,
+        "legacy_approval_token": token,
+        "approved_at": now_iso,
+        "approved_by_user_id": approved_by_user_id,
+        "expires_at": _iso_from_epoch(expires_at),
+        "verification_method": "legacy_session_approval",
+    }
 
 
 def op_account_link_confirm(
@@ -526,6 +886,20 @@ def op_account_link_confirm(
         )
     gateway_account_id = _gateway_account_id(claims)
     owner_memo_did = _owner_memo_did(claims)
+    space_owner_did = _space_owner_memo_did(claims, owner_memo_did)
+    if space_owner_did and not space_owner_did.startswith("did:memo:account:"):
+        store.ensure_memo_did_link(
+            claims.environment,
+            space_owner_did,
+            account_id=claims.account_id,
+        )
+    elif space_owner_did or claims.account_id:
+        store.ensure_memo_did_link(
+            claims.environment,
+            space_owner_did
+            or f"did:memo:account:{claims.account_id}",
+            account_id=claims.account_id,
+        )
 
     now_iso = utc_now_rfc3339()
     now_ts = time.time()
@@ -567,15 +941,9 @@ def op_account_link_confirm(
                 message="Account link challenge has expired.",
                 request_id=claims.request_id,
             )
-        if not hmac.compare_digest(
-            str(challenge["confirmation_code"]), inp.confirmation_code
-        ):
-            raise GatewayContractError(
-                status_code=403,
-                code="ACCOUNT_LINK_CODE_MISMATCH",
-                message="Account link confirmation_code does not match.",
-                request_id=claims.request_id,
-            )
+        verified_via = _verify_legacy_identity(
+            db, challenge, inp, claims.request_id
+        )
 
         link_id = str(challenge["link_id"])
         link = db.execute(
@@ -634,6 +1002,45 @@ def op_account_link_confirm(
                 request_id=claims.request_id,
             )
 
+        legacy_namespace, tenant_path = _lease_legacy_tenant(
+            root_store,
+            db,
+            legacy_vault_user_id=legacy_vault_user_id,
+            explicit_path=str(challenge["legacy_tenant_db_path"] or "") or None,
+            request_id=claims.request_id,
+        )
+        linked_project_ids = _legacy_project_ids(tenant_path)
+        user_row = db.execute(
+            "SELECT email, display_name FROM vault_email_users WHERE id = ?",
+            (legacy_vault_user_id,),
+        ).fetchone()
+        legacy_display_name = (
+            (str(user_row["display_name"] or "").strip() if user_row else "")
+            or (str(user_row["email"] or "").strip() if user_row else "")
+            or f"Legacy Vault {legacy_vault_user_id}"
+        )
+        linked_owner_did = space_owner_did or owner_memo_did or (
+            f"did:memo:account:{claims.account_id}" if claims.account_id else ""
+        )
+        if not linked_owner_did:
+            raise GatewayContractError(
+                status_code=403,
+                code="PERMISSION_DENIED",
+                message="Gateway account identity is required to bind a legacy space.",
+                request_id=claims.request_id,
+            )
+        linked_space_id = _upsert_linked_space(
+            db,
+            environment=claims.environment,
+            owner_memo_did=linked_owner_did,
+            legacy_vault_user_id=legacy_vault_user_id,
+            legacy_namespace=legacy_namespace,
+            project_ids=linked_project_ids,
+            display_name=legacy_display_name[:80],
+            description="Linked historical MEMO Vault account space",
+            now_iso=now_iso,
+        )
+
         db.execute(
             """UPDATE gateway_account_link_challenges
                SET consumed_at = ? WHERE challenge_id = ?""",
@@ -645,7 +1052,7 @@ def op_account_link_confirm(
                    post_link_counts_json = ?, confirmed_at = ?
                WHERE link_id = ?""",
             (
-                owner_memo_did if owner_memo_did is not None else link["owner_memo_did"],
+                linked_owner_did,
                 _dumps_counts(post_counts),
                 now_iso,
                 link_id,
@@ -664,6 +1071,9 @@ def op_account_link_confirm(
             "post_link_counts": post_counts,
             "counts_preserved": pre_counts == post_counts,
             "zero_data_loss": pre_counts == post_counts,
+            "verified_via": verified_via,
+            "linked_space_id": linked_space_id,
+            "linked_project_ids": linked_project_ids,
         }
     )
     return result, _meter_events(claims, "account.link.confirm")
@@ -741,6 +1151,41 @@ def op_account_link_unlink(
                WHERE link_id = ?""",
             (now_iso, str(row["link_id"])),
         )
+        legacy_vault_user_id = str(row["legacy_vault_user_id"])
+        archived_space_id: str | None = None
+        space_owner = str(row["owner_memo_did"] or "") or (
+            _space_owner_memo_did(claims, None) or ""
+        )
+        if space_owner:
+            space_row = db.execute(
+                """SELECT space_id FROM gateway_agent_spaces
+                   WHERE environment = ? AND owner_memo_did = ?
+                     AND client_space_key = ?""",
+                (
+                    claims.environment,
+                    space_owner,
+                    f"legacy:{legacy_vault_user_id}",
+                ),
+            ).fetchone()
+        else:
+            space_row = db.execute(
+                """SELECT space_id FROM gateway_agent_spaces
+                   WHERE environment = ? AND client_space_key = ?
+                     AND vault_user_id = ?""",
+                (
+                    claims.environment,
+                    f"legacy:{legacy_vault_user_id}",
+                    legacy_vault_user_id,
+                ),
+            ).fetchone()
+        if space_row is not None:
+            archived_space_id = str(space_row["space_id"])
+            db.execute(
+                """UPDATE gateway_agent_spaces
+                   SET status = 'archived', revision = revision + 1, updated_at = ?
+                   WHERE space_id = ?""",
+                (now_iso, archived_space_id),
+            )
         fresh = db.execute(
             "SELECT * FROM gateway_account_links WHERE link_id = ?",
             (str(row["link_id"]),),
@@ -754,6 +1199,7 @@ def op_account_link_unlink(
         {
             "action": "unlinked",
             "historical_data_deleted": False,
+            "archived_space_id": archived_space_id,
             "after_unlink_counts": after_unlink_counts,
             "counts_preserved": (
                 after_unlink_counts == pre_counts == post_counts

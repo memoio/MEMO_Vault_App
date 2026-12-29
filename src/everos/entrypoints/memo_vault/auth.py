@@ -106,6 +106,11 @@ class PluginTokenRequest(BaseModel):
     external_uid: str = Field(default="", max_length=255)
 
 
+class AccountLinkApproveRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    challenge_id: str = Field(min_length=1, max_length=128)
+
+
 async def lookup_agent_id(name: str) -> bool:
     return await BinanceWeb3PaymentClient().lookup_agent_id(name)
 
@@ -374,6 +379,49 @@ class OwnerMiddleware(BaseHTTPMiddleware):
 
 def install_owner_security(app: FastAPI) -> None:
     app.add_middleware(OwnerMiddleware)
+
+    @app.post("/api/v1/auth/account-link/approve")
+    async def approve_account_link(
+        body: AccountLinkApproveRequest, request: Request
+    ):
+        """由已登录的历史 Vault 账号本人审批历史账号关联挑战。"""
+        from .gateway_integration.ops_account_link import (
+            approve_account_link_challenge,
+        )
+        from .gateway_integration.schemas import GatewayContractError
+
+        security = getattr(request.app.state, "owner_security", None)
+        if security is None:
+            return JSONResponse(
+                {"detail": {"code": "ACCESS_DENIED", "message": "Access denied."}},
+                status_code=403,
+            )
+        user = security.current_user(request)
+        if user is None:
+            return JSONResponse(
+                {
+                    "detail": {
+                        "code": "OWNER_AUTH_REQUIRED",
+                        "message": "Authentication required.",
+                    }
+                },
+                status_code=401,
+                headers={"Cache-Control": "no-store"},
+            )
+        try:
+            result = approve_account_link_challenge(
+                security.store,
+                challenge_id=body.challenge_id,
+                approved_by_user_id=str(user["id"]),
+                request_id=f"http-{secrets.token_hex(8)}",
+            )
+        except GatewayContractError as exc:
+            return JSONResponse(
+                {"detail": {"code": exc.code, "message": exc.message}},
+                status_code=exc.status_code,
+                headers={"Cache-Control": "no-store"},
+            )
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/v1/auth/plugin-token")
     async def create_plugin_token(request: Request):

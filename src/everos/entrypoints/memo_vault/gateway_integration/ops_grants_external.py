@@ -305,7 +305,7 @@ def _format_grant(
         "purpose": str(
             (meta["purpose"] if meta else None) or raw_grant.get("purpose") or ""
         ),
-        "mode": str(raw_grant["mode"]),
+        "mode": str(raw_grant.get("mode") or "live_scope"),
         "project_ids": [str(p) for p in (raw_grant.get("project_ids") or [])],
         "kinds": [str(k) for k in (raw_grant.get("kinds") or [])],
         "operations": gw_ops,

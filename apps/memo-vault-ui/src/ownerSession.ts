@@ -15,6 +15,49 @@ export function getOwnerAccountId(): string {
   return accountId;
 }
 
+// Gateway unified mode is an opt-in build flag; the default remains direct Vault.
+export function isGatewayMode(): boolean {
+  const raw = String(import.meta.env.VITE_VAULT_GATEWAY_MODE ?? "")
+    .trim()
+    .toLowerCase();
+  return raw === "gateway";
+}
+
+export function gatewayBaseUrl(): string {
+  const configured = String(import.meta.env.VITE_GATEWAY_BASE_URL ?? "").trim();
+  if (configured) {
+    return configured.replace(/\/+$/, "");
+  }
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return window.location.origin.replace(/\/+$/, "");
+  }
+  return "";
+}
+
+function resolveGatewayUrl(input: RequestInfo | URL): RequestInfo | URL {
+  if (typeof input === "string") {
+    if (/^https?:\/\//i.test(input)) return input;
+    const base = gatewayBaseUrl();
+    return `${base}${input.startsWith("/") ? input : `/${input}`}`;
+  }
+  if (typeof URL !== "undefined" && input instanceof URL) {
+    return input;
+  }
+  return input;
+}
+
+export async function gatewayFetch(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  return fetch(resolveGatewayUrl(input), {
+    ...init,
+    headers,
+    credentials: "include",
+  });
+}
+
 export function broadcastOwnerSessionChange(userId: string) {
   const payload = { userId, source: tabInstanceId, at: Date.now() };
   try {

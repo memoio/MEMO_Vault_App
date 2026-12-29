@@ -27,6 +27,8 @@ DIRECT_ACCESS_DISABLED_CODE = "DIRECT_ACCESS_DISABLED_USE_GATEWAY"
 
 GATEWAY_API_PREFIX = "/api/v1/integrations/gateway"
 ALLOWED_HEALTH_PATHS = frozenset({"/health", "/healthz"})
+# 历史账号本人登录态审批端点必须可在直连收口开启时完成身份确认。
+ALLOWED_ACCOUNT_LINK_AUTH_PATHS = frozenset({"/api/v1/auth/account-link/approve"})
 # 显式列出的直连私有业务路径前缀（enforce=True 时全部拦截）。
 DIRECT_BLOCKED_PREFIXES = (
     "/api/v1/plugin",
@@ -377,6 +379,19 @@ def assert_agent_space_access(
             message="Memory space not found.",
             request_id=claims.request_id,
         )
+    if (
+        str(space.get("status") or "active") != "active"
+        and (
+            str(space.get("platform") or "") == "memo_vault_legacy"
+            or str(space.get("client_space_key") or "").startswith("legacy:")
+        )
+    ):
+        raise GatewayContractError(
+            status_code=403,
+            code="ACCOUNT_LINK_REVOKED",
+            message="Memory space is archived because its account link was revoked.",
+            request_id=claims.request_id,
+        )
 
     owner_did = str(space["owner_memo_did"])
     if claims.actor_type == "agent":
@@ -472,6 +487,8 @@ def should_block_direct_request(
     normalized = _normalize_path(path)
     if normalized in ALLOWED_HEALTH_PATHS:
         return False, None
+    if normalized in ALLOWED_ACCOUNT_LINK_AUTH_PATHS:
+        return False, None
     if normalized == GATEWAY_API_PREFIX or normalized.startswith(
         GATEWAY_API_PREFIX + "/"
     ):
@@ -524,6 +541,7 @@ class DirectAccessGuard:
 
 
 __all__ = [
+    "ALLOWED_ACCOUNT_LINK_AUTH_PATHS",
     "DIRECT_ACCESS_DISABLED_CODE",
     "DirectAccessGuard",
     "ENFORCE_GATEWAY_ONLY_ENV",
