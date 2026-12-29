@@ -24,6 +24,12 @@ from .canonical import (
 )
 from .config import GatewayIntegrationConfig
 from .gateway_client import GatewayServiceClient
+from .ops_account_link import (
+    op_account_link_confirm,
+    op_account_link_preview,
+    op_account_link_status,
+    op_account_link_unlink,
+)
 from .ops_artifacts import (
     op_artifact_describe,
     op_artifact_download,
@@ -81,6 +87,10 @@ from .ops_memories import (
     op_memory_withdraw,
 )
 from .ops_settlement import op_settlement_record
+from .ops_spaces_extra import (
+    assert_agent_space_access,
+    rebind_or_unlink_space_agent,
+)
 from .schemas import (
     AuthorizationDecision,
     AuthorizationRequest,
@@ -197,7 +207,7 @@ def _cap(
 
 
 def build_capabilities(config: GatewayIntegrationConfig) -> ServiceCapabilities:
-    """生成符合契约 4.2 的全量已实现 Vault 服务能力目录（共 49 个 operation_id）。"""
+    """生成符合契约 4.2 的全量已实现 Vault 服务能力目录（共 53 个 operation_id）。"""
     m_op = OperationMeterSpec(
         metric="operation_completed_count", unit="call", measurement="actual"
     )
@@ -430,6 +440,11 @@ def build_capabilities(config: GatewayIntegrationConfig) -> ServiceCapabilities:
         _cap("chat.cancel", actors=["memo", "app"], requires_project=False),
         # P1 结算回写（1）
         _cap("settlement.record", actors=["service"], requires_project=False),
+        # 历史账号显式确认关联（4）
+        _cap("account.link.preview", actors=["memo", "app"], requires_project=False),
+        _cap("account.link.confirm", actors=["memo", "app"], requires_project=False),
+        _cap("account.link.unlink", actors=["memo", "app"], requires_project=False),
+        _cap("account.link.status", actors=["memo", "app"], requires_project=False),
     ]
     return ServiceCapabilities(
         service_version=config.service_version,
@@ -728,6 +743,13 @@ class GatewayDispatcher:
                     valid_until=None,
                     quote_basis=None,
                 )
+            if claims.actor_type == "agent":
+                assert_agent_space_access(
+                    self.store,
+                    claims,
+                    space["space_id"],
+                    req.resource.project_id,
+                )
             write_ops = {
                 "space.update",
                 "project.create",
@@ -834,6 +856,16 @@ class GatewayDispatcher:
         self, claims: DelegationClaims, req: ExecuteRequest
     ) -> tuple[int, ExecutionResponse]:
         self._validate_envelope_consistency(claims, req)
+
+        # Agent 与空间绑定变更（换绑/解绑）后立即复核绑定与项目范围，越权 403 且零计费。
+        request_space_id = req.resource.space_id or claims.space_id
+        if claims.actor_type == "agent" and request_space_id:
+            assert_agent_space_access(
+                self.store,
+                claims,
+                request_space_id,
+                req.resource.project_id,
+            )
 
         # 1. 持久化幂等检查（同键同意图复用原结果，同键异意图 409）
         existing = self.store.get_request(req.request_id)
@@ -1042,6 +1074,15 @@ class GatewayDispatcher:
                 target_request_id=req.resource.target_request_id,
                 request_id=req.request_id,
                 raw_input=req.input,
+            )
+        elif op in {
+            "account.link.preview",
+            "account.link.confirm",
+            "account.link.unlink",
+            "account.link.status",
+        }:
+            http_status, result_payload, raw_meters = self._dispatch_account_link(
+                claims, req
             )
         else:
             raise GatewayContractError(
@@ -1951,6 +1992,18 @@ class GatewayDispatcher:
             attempt_id=req.attempt_id,
         )
 
+    def _dispatch_account_link(
+        self, claims: DelegationClaims, req: ExecuteRequest
+    ) -> tuple[int, dict[str, Any], list[dict[str, Any]]]:
+        handler = {
+            "account.link.preview": op_account_link_preview,
+            "account.link.confirm": op_account_link_confirm,
+            "account.link.unlink": op_account_link_unlink,
+            "account.link.status": op_account_link_status,
+        }[req.operation_id]
+        result, meters = handler(self.store, claims, req.input)
+        return 200, result, meters
+
     # --- 5 个 P0-A 空间与项目操作实现 ---
 
     def _op_space_list(
@@ -2112,22 +2165,17 @@ class GatewayDispatcher:
         self, claims: DelegationClaims, req: ExecuteRequest
     ) -> tuple[int, dict[str, Any]]:
         inp = self._parse_input(SpaceUpdateInput, req.input, req.request_id)
-        space = self._require_space(
-            claims, req.resource, req.request_id, write_required=True
-        )
-
-        updates: dict[str, Any] = {}
         fields_set = inp.model_fields_set
+        updates: dict[str, Any] = {}
         if "display_name" in fields_set and inp.display_name is not None:
             updates["display_name"] = inp.display_name.strip()
         if "description" in fields_set and inp.description is not None:
             updates["description"] = inp.description.strip()
-        if "agent_did" in fields_set:
-            updates["agent_did"] = inp.agent_did
         if "status" in fields_set and inp.status is not None:
             updates["status"] = inp.status
+        has_agent_update = "agent_did" in fields_set
 
-        if not updates:
+        if not updates and not has_agent_update:
             raise GatewayContractError(
                 status_code=422,
                 code="INVALID_ARGUMENTS",
@@ -2135,6 +2183,44 @@ class GatewayDispatcher:
                 request_id=req.request_id,
             )
 
+        if has_agent_update:
+            space_id = req.resource.space_id or claims.space_id
+            if not space_id:
+                raise GatewayContractError(
+                    status_code=404,
+                    code="SPACE_NOT_FOUND",
+                    message="space_id is required.",
+                    request_id=req.request_id,
+                )
+            # 严格跨账号校验、乐观锁 revision、冲突检测与审计落库由 rebind 操作统一负责。
+            rebound = rebind_or_unlink_space_agent(
+                self.store,
+                claims,
+                space_id,
+                new_agent_did=inp.agent_did,
+                expected_revision=inp.revision,
+            )
+            if updates:
+                updated = self._update_space_metadata_at_revision(
+                    space_id=space_id,
+                    expected_revision=int(rebound["revision"]),
+                    updates=updates,
+                    request_id=req.request_id,
+                )
+            else:
+                updated = self.store.get_space(self.config.environment, space_id)
+                if updated is None:
+                    raise GatewayContractError(
+                        status_code=404,
+                        code="SPACE_NOT_FOUND",
+                        message="Memory space not found.",
+                        request_id=req.request_id,
+                    )
+            return 200, _public_space(updated)
+
+        space = self._require_space(
+            claims, req.resource, req.request_id, write_required=True
+        )
         updated = self.store.update_space(
             environment=self.config.environment,
             space_id=space["space_id"],
@@ -2149,6 +2235,56 @@ class GatewayDispatcher:
                 request_id=req.request_id,
             )
         return 200, _public_space(updated)
+
+    def _update_space_metadata_at_revision(
+        self,
+        *,
+        space_id: str,
+        expected_revision: int,
+        updates: dict[str, Any],
+        request_id: str,
+    ) -> dict[str, Any]:
+        """在已通过 rebind 乐观锁校验的 revision 上合并更新展示元数据。"""
+        fields = [
+            field
+            for field in ("display_name", "description", "status")
+            if field in updates
+        ]
+        set_parts = [f"{field} = ?" for field in fields]
+        set_parts.append("updated_at = ?")
+        params: list[Any] = [updates[field] for field in fields]
+        params.extend(
+            [
+                utc_now_rfc3339(),
+                self.config.environment,
+                space_id,
+                expected_revision,
+            ]
+        )
+        with self.store.root_store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cur = db.execute(
+                f"""UPDATE gateway_agent_spaces
+                    SET {", ".join(set_parts)}
+                    WHERE environment = ? AND space_id = ? AND revision = ?""",
+                params,
+            )
+            if cur.rowcount == 0:
+                raise GatewayContractError(
+                    status_code=409,
+                    code="SPACE_REVISION_CONFLICT",
+                    message="Space revision does not match current version.",
+                    request_id=request_id,
+                )
+        updated = self.store.get_space(self.config.environment, space_id)
+        if updated is None:
+            raise GatewayContractError(
+                status_code=404,
+                code="SPACE_NOT_FOUND",
+                message="Memory space not found.",
+                request_id=request_id,
+            )
+        return updated
 
     def _op_project_list(
         self, claims: DelegationClaims, req: ExecuteRequest

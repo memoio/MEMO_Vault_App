@@ -7,7 +7,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .adapter import EverOSHttpAdapter
 from .agent_chat_runtime import AgentRuntime
@@ -21,6 +23,10 @@ from .gateway_integration import (
     stop_gateway_outbox_worker,
 )
 from .gateway_integration import router as gateway_integration_router
+from .gateway_integration.ops_spaces_extra import (
+    DIRECT_ACCESS_DISABLED_CODE,
+    DirectAccessGuard,
+)
 from .gateway_runtime import configure_gateway
 from .import_jobs import ImportJobManager
 from .imports import ImportService
@@ -44,6 +50,41 @@ from .routes import (
 )
 from .storage import VaultStore
 from .swe_runtime import SWERuntime
+
+DIRECT_ACCESS_DISABLED_MESSAGE = (
+    "Direct Vault business API access is disabled; route via MEMO Agent Gateway."
+)
+
+
+class GatewayOnlyDirectAccessMiddleware:
+    """T04：按 MEMO_VAULT_ENFORCE_GATEWAY_ONLY 开关拦截直连私有业务路径。"""
+
+    def __init__(self, app: ASGIApp, guard: DirectAccessGuard | None = None) -> None:
+        self.app = app
+        self.guard = guard if guard is not None else DirectAccessGuard()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("type") == "http":
+            raw_path = scope.get("raw_path")
+            path = (
+                raw_path.decode("latin-1")
+                if isinstance(raw_path, (bytes, bytearray)) and raw_path
+                else str(scope.get("path", ""))
+            )
+            blocked, code = self.guard.should_block_direct_request(path)
+            if blocked:
+                response = JSONResponse(
+                    {
+                        "detail": {
+                            "code": code or DIRECT_ACCESS_DISABLED_CODE,
+                            "message": DIRECT_ACCESS_DISABLED_MESSAGE,
+                        }
+                    },
+                    status_code=403,
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
 
 
 @asynccontextmanager
@@ -163,6 +204,7 @@ app.include_router(data_vault_export.router, prefix="/api/v1")
 app.include_router(gateway_integration_router, prefix="/api/v1")
 app.add_middleware(ClaudeLocalUploadLimitMiddleware)
 install_owner_security(app)
+app.add_middleware(GatewayOnlyDirectAccessMiddleware)
 # Outermost middleware: handle CORS preflight and response headers strictly for Chrome extensions.
 app.add_middleware(
     CORSMiddleware,

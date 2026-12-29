@@ -1,4 +1,4 @@
-"""Vault Gateway P0-C 全链路集成测试（49/49 能力目录、文件导入/任务控制、Agent Chat 与 SSE 断流续传）。"""
+"""Vault Gateway P0-C 全链路集成测试（全量能力目录、文件导入/任务控制、Agent Chat 与 SSE 断流续传）。"""
 
 from __future__ import annotations
 
@@ -89,6 +89,11 @@ EXPECTED_ALL_49_OPERATIONS = {
     "context.build",
     # P1 结算回写（1）
     "settlement.record",
+    # 历史账号显式确认关联（4）
+    "account.link.preview",
+    "account.link.confirm",
+    "account.link.unlink",
+    "account.link.status",
 }
 
 
@@ -277,7 +282,7 @@ def test_p0c_full_49_capabilities_imports_jobs_chat_and_sse_resume(
                 },
             ), req_id
 
-        # 1. /capabilities 精准覆盖全部 49 个契约 operation_id
+        # 1. /capabilities 精准覆盖全部 53 个契约 operation_id
         cap_path = "/api/v1/integrations/gateway/capabilities"
         cap_tok = signer.sign(
             method="GET",
@@ -294,7 +299,7 @@ def test_p0c_full_49_capabilities_imports_jobs_chat_and_sse_resume(
         assert r_cap.status_code == 200
         op_ids = {o["operation_id"] for o in r_cap.json()["operations"]}
         assert op_ids == EXPECTED_ALL_49_OPERATIONS
-        assert len(op_ids) == 49
+        assert len(op_ids) == 53
 
         # 2. 创建空间
         r_sp, _ = call_exec(

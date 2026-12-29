@@ -175,7 +175,7 @@ def test_p0b_end_to_end_http_dispatch_capture_artifacts_and_capabilities(
                 },
             ), req_id
 
-        # 1. /capabilities 声明全部 49 个操作（含 P0-A + P0-B + P0-C + P1 settlement）
+        # 1. /capabilities 声明全部 53 个操作（含原 49 项 + 4 项历史账号关联操作）
         cap_path = "/api/v1/integrations/gateway/capabilities"
         cap_tok = signer.sign(
             method="GET",
@@ -191,7 +191,7 @@ def test_p0b_end_to_end_http_dispatch_capture_artifacts_and_capabilities(
         r_cap = client.get(cap_path, headers={"Authorization": f"Bearer {cap_tok}"})
         assert r_cap.status_code == 200
         op_ids = {o["operation_id"] for o in r_cap.json()["operations"]}
-        assert len(op_ids) == 49
+        assert len(op_ids) == 53
         assert {
             "capture.web",
             "artifact.link_data_did",
