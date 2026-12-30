@@ -27,6 +27,7 @@ from .config import GatewayIntegrationConfig
 from .gateway_client import GatewayServiceClient
 from .ops_account_link import (
     op_account_link_confirm,
+    op_account_link_discover,
     op_account_link_preview,
     op_account_link_status,
     op_account_link_unlink,
@@ -441,7 +442,8 @@ def build_capabilities(config: GatewayIntegrationConfig) -> ServiceCapabilities:
         _cap("chat.cancel", actors=["memo", "app"], requires_project=False),
         # P1 结算回写（1）
         _cap("settlement.record", actors=["service"], requires_project=False),
-        # 历史账号显式确认关联（4）
+        # 历史账号显式确认关联与安全发现（5）
+        _cap("account.link.discover", actors=["memo", "app"], requires_project=False),
         _cap("account.link.preview", actors=["memo", "app"], requires_project=False),
         _cap("account.link.confirm", actors=["memo", "app"], requires_project=False),
         _cap("account.link.unlink", actors=["memo", "app"], requires_project=False),
@@ -1120,6 +1122,7 @@ class GatewayDispatcher:
                 raw_input=req.input,
             )
         elif op in {
+            "account.link.discover",
             "account.link.preview",
             "account.link.confirm",
             "account.link.unlink",
@@ -2051,6 +2054,7 @@ class GatewayDispatcher:
         self, claims: DelegationClaims, req: ExecuteRequest
     ) -> tuple[int, dict[str, Any], list[dict[str, Any]]]:
         handler = {
+            "account.link.discover": op_account_link_discover,
             "account.link.preview": op_account_link_preview,
             "account.link.confirm": op_account_link_confirm,
             "account.link.unlink": op_account_link_unlink,

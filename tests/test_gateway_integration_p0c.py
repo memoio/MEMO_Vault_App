@@ -89,7 +89,8 @@ EXPECTED_ALL_49_OPERATIONS = {
     "context.build",
     # P1 结算回写（1）
     "settlement.record",
-    # 历史账号显式确认关联（4）
+    # 历史账号显式确认关联与安全发现（5）
+    "account.link.discover",
     "account.link.preview",
     "account.link.confirm",
     "account.link.unlink",
@@ -299,7 +300,7 @@ def test_p0c_full_49_capabilities_imports_jobs_chat_and_sse_resume(
         assert r_cap.status_code == 200
         op_ids = {o["operation_id"] for o in r_cap.json()["operations"]}
         assert op_ids == EXPECTED_ALL_49_OPERATIONS
-        assert len(op_ids) == 53
+        assert len(op_ids) == 54
 
         # 2. 创建空间
         r_sp, _ = call_exec(

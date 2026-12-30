@@ -1378,8 +1378,9 @@ def test_w2d_http_routes_capabilities_authorize_and_account_link_lifecycle(
         )
         assert r_cap.status_code == 200
         caps = {o["operation_id"]: o for o in r_cap.json()["operations"]}
-        assert len(caps) == 53
+        assert len(caps) == 54
         account_link_ops = (
+            "account.link.discover",
             "account.link.preview",
             "account.link.confirm",
             "account.link.unlink",

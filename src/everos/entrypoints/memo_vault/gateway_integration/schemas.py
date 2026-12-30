@@ -97,6 +97,8 @@ class DelegationClaims(StrictModel):
     phase: PhaseLiteral
     owner_memo_did: DidStr | None
     account_id: IdStr | None = None
+    verified_wallet: EthAddressStr | None = None
+    verified_email: str | None = None
     space_id: IdStr | None
     project_ids: list[ProjectIdStr]
     grant_id: IdStr | None

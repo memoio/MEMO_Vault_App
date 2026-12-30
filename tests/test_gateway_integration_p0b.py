@@ -191,7 +191,7 @@ def test_p0b_end_to_end_http_dispatch_capture_artifacts_and_capabilities(
         r_cap = client.get(cap_path, headers={"Authorization": f"Bearer {cap_tok}"})
         assert r_cap.status_code == 200
         op_ids = {o["operation_id"] for o in r_cap.json()["operations"]}
-        assert len(op_ids) == 53
+        assert len(op_ids) == 54
         assert {
             "capture.web",
             "artifact.link_data_did",

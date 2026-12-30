@@ -14,6 +14,7 @@ import WebDataExport from "./WebDataExport";
 import TrackInventory from "./TrackInventory";
 import AdpExport from "./AdpExport";
 import GatewayCompatCard from "./GatewayCompatCard";
+import AccountLinkModal from "./AccountLinkModal";
 import { isActiveGatewayMode, subscribeGatewaySpaceChange } from "./ownerSession";
 import memoLogoBlue from "./assets/memo-logo-blue.png";
 import { useEffect, useRef, useState, type DragEvent } from "react";
@@ -633,6 +634,7 @@ export default function App() {
   const [libraryDetailError, setLibraryDetailError] = useState<string | null>(null);
   const [libraryReload, setLibraryReload] = useState(0);
   const [showCreateProject, setShowCreateProject] = useState(false);
+  const [showAccountModal, setShowAccountModal] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectParentId, setNewProjectParentId] = useState("personal");
   const [newProjectDescription, setNewProjectDescription] = useState("");
@@ -1242,6 +1244,13 @@ export default function App() {
             <button
               type="button"
               className="sidebar-logout-btn"
+              onClick={() => setShowAccountModal(true)}
+            >
+              {tr("账号与关联", "Account & Link")}
+            </button>
+            <button
+              type="button"
+              className="sidebar-logout-btn"
               onClick={() => void logout()}
             >
               {tr("退出登录", "Sign Out")}
@@ -1735,6 +1744,13 @@ export default function App() {
           </section>
         )}
         {showCreateProject ? <div className="project-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowCreateProject(false); }}><section className="project-dialog" role="dialog" aria-modal="true" aria-label={tr("新建项目空间", "New Project Space")}><h2>{tr("新建项目空间", "New Project Space")}</h2><label>{tr("上级记忆空间", "Parent Project Space")}<select value={newProjectParentId} onChange={(event) => setNewProjectParentId(event.target.value)}><option value="">{tr("根空间", "Root Space")}</option>{projects.map((item) => <option key={item.project_id} value={item.project_id}>{localizeProjectLabel(item.full_path, locale)}</option>)}</select></label><label>{tr("项目名称", "Project Name")}<input value={newProjectName} onChange={(event) => setNewProjectName(event.target.value)} placeholder={tr("例如：工作项目", "e.g. work-research")} maxLength={80} autoFocus /></label><div className="project-path-preview"><small>{tr("完整路径", "Full Path")}</small><code>{projectPathPreview()}</code></div><label>{tr("项目描述", "Description")}<textarea rows={3} value={newProjectDescription} onChange={(event) => setNewProjectDescription(event.target.value)} placeholder={tr("可选，简要说明此空间的用途", "Optional description of this project space")} maxLength={500} /></label>{projectCreateError ? <div className="notice error" role="alert">{projectCreateError}</div> : null}<div className="actions right"><button className="secondary-button" disabled={projectCreateBusy} onClick={() => setShowCreateProject(false)}>{tr("取消", "Cancel")}</button><button className="primary-button" disabled={projectCreateBusy || !newProjectName.trim()} onClick={() => void addProject()}>{projectCreateBusy ? tr("创建中…", "Creating…") : tr("创建并选择", "Create & Select")}</button></div></section></div> : null}
+        {showAccountModal && user ? (
+          <AccountLinkModal
+            user={user}
+            health={health}
+            onClose={() => setShowAccountModal(false)}
+          />
+        ) : null}
       </main>
     </div>
   );
