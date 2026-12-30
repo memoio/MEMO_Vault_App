@@ -8,6 +8,8 @@ import {
   type UsagePaymentOrder,
 } from "./billingApi";
 import { formatOrderStatusLabel, localizeServerText, useI18n } from "./i18n";
+import { isActiveGatewayMode } from "./ownerSession";
+import GatewayCompatCard from "./GatewayCompatCard";
 
 type BillingPageProps = {
   projects: ProjectSpace[];
@@ -34,6 +36,7 @@ function formatServicePrice(amount: number, currency: string): string {
 
 export default function BillingPage({ projects: _projects, onOpenGrants }: BillingPageProps) {
   const { locale, dateLocale, tr } = useI18n();
+  const gatewayActive = isActiveGatewayMode();
   const [data, setData] = useState<UsageOrdersResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -55,6 +58,11 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
   ];
 
   const loadOrders = useCallback(async () => {
+    if (gatewayActive) {
+      setLoading(false);
+      setError("");
+      return;
+    }
     setLoading(true);
     setError("");
     try {
@@ -73,7 +81,7 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, page, tr]);
+  }, [statusFilter, page, tr, gatewayActive]);
 
   useEffect(() => {
     void loadOrders();
@@ -118,6 +126,18 @@ export default function BillingPage({ projects: _projects, onOpenGrants }: Billi
     total: 0,
     total_pages: 0,
   };
+
+  if (gatewayActive) {
+    return (
+      <GatewayCompatCard
+        title={tr("用量与支付请在 Gateway 工作台查看", "View usage and billing in the Gateway workspace")}
+        description={tr(
+          "Gateway 统一模式已在 Gateway Web 提供 /gateway/usage 与 /gateway/billing 页面，本旧直连页面不再请求 /api/v1/billing/* 接口。",
+          "Gateway unified mode serves usage and billing at /gateway/usage and /gateway/billing; this legacy direct page no longer requests /api/v1/billing/* endpoints.",
+        )}
+      />
+    );
+  }
 
   return (
     <section className="billing-page">

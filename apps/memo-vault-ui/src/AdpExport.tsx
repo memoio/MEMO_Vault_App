@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { pickLocale, useI18n } from "./i18n";
-import { ownerFetch } from "./ownerSession";
+import { isActiveGatewayMode, ownerFetch } from "./ownerSession";
+import GatewayCompatCard from "./GatewayCompatCard";
 
 type Trace = { id: string; session_id: string; title: string; source: string; project_id: string; tool_call_count: number; tool_result_count: number; consent: boolean; eligible: boolean };
 type Redaction = { category: string; path: string; snippet: string };
@@ -48,6 +49,7 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 
 export default function AdpExport() {
   const { tr } = useI18n();
+  const gatewayActive = isActiveGatewayMode();
   const [traces, setTraces] = useState<Trace[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [format, setFormat] = useState<ExportFormat>("adp");
@@ -57,6 +59,11 @@ export default function AdpExport() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const refresh = useCallback(async () => {
+    if (gatewayActive) {
+      setLoading(false);
+      setError("");
+      return;
+    }
     setLoading(true);
     try {
       const available = (await request<Trace[]>("traces"))
@@ -67,7 +74,7 @@ export default function AdpExport() {
     }
     catch (e) { setError(e instanceof Error ? e.message : pickLocale("读取轨迹失败", "Failed to load traces")); }
     finally { setLoading(false); }
-  }, []);
+  }, [gatewayActive]);
   useEffect(() => { void refresh(); }, [refresh]);
 
   async function consent(ids: string[], value: boolean) {
@@ -98,6 +105,13 @@ export default function AdpExport() {
     finally { setBusy(false); }
   }
   function toggle(id: string) { setSelected(old => old.includes(id) ? old.filter(x => x !== id) : [...old, id]); setResult(null); setPreviewId(null); }
+
+  if (gatewayActive) {
+    return <GatewayCompatCard
+      title={tr("ADP / ATIF 导出 Beta 在 Gateway 模式下不可用", "ADP / ATIF Export Beta is unavailable in Gateway mode")}
+      description={tr("该页面属于旧直连 Vault 专属功能，Gateway 模式下不会请求 /api/v1/adp/* 接口。", "This page is a legacy direct-Vault feature; Gateway mode never requests /api/v1/adp/* endpoints.")}
+    />;
+  }
 
   return <section className="adp-workspace">
     <div className="adp-notice">{tr("Beta：导出 ADP 或 ATIF-v1.7 候选 JSONL 并进行本地子集 Schema 校验，不执行训练。每个完整会话对应一条轨迹。", "Beta: Export ADP or ATIF-v1.7 candidate JSONL with local subset schema validation (no model training executed). Each full session maps to one trajectory.")}</div>

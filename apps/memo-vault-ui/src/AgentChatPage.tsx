@@ -9,7 +9,8 @@ import {
   pickLocale,
   useI18n,
 } from './i18n';
-import { ownerFetch } from './ownerSession';
+import { isActiveGatewayMode, ownerFetch } from './ownerSession';
+import { gatewayChatRequest, gatewayUploadChatAttachment } from './gatewayAdapter';
 import './agentChat.css';
 
 type Model = { id: string; name: string; agent_id: string; agent_name: string };
@@ -57,6 +58,7 @@ type Detail = Session & { messages: Message[] };
 type Selection = { model: string; agent: string };
 type UploadedAttachment = {
   attachment_id: string;
+  transfer_id?: string;
   filename: string;
   kind?: 'document' | 'image';
   width?: number | null;
@@ -118,6 +120,7 @@ function readBoolStorage(key: string, fallback: boolean): boolean {
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  if (isActiveGatewayMode()) return gatewayChatRequest<T>(path, init);
   const r = await ownerFetch(`/api/v1/agent-chat${path}`, init);
   const b = await r.json();
   if (!r.ok) {
@@ -256,6 +259,12 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
       .then((x) => setModels(x.models))
       .catch((e) => setError(e.message));
   }, []);
+
+  useEffect(() => {
+    if (models.length && !models.some((item) => item.id === model)) {
+      setModel(models[0].id);
+    }
+  }, [models, model]);
 
   useEffect(() => {
     refresh().catch((e) => setError(e.message));
@@ -428,6 +437,11 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
     setError('');
     setUploadingFile(true);
     try {
+      if (isActiveGatewayMode()) {
+        const uploaded = await gatewayUploadChatAttachment(file);
+        setAttachments((prev) => [...prev, uploaded]);
+        return;
+      }
       const form = new FormData();
       form.append('file', file);
       const res = await ownerFetch('/api/v1/agent-chat/attachments', {
@@ -503,6 +517,9 @@ export default function AgentChatPage({ projects }: { projects: ProjectSpace[] }
               ...(att.image_data_url ? { image_data_url: att.image_data_url } : {}),
             };
           }),
+          ...(isActiveGatewayMode()
+            ? { gateway_attachment_transfers: currentAttachments.map((att) => att.transfer_id).filter(Boolean) }
+            : {}),
         }),
       });
       setDetail(result);

@@ -26,6 +26,7 @@ from ..import_contracts import PARSER_VERSION
 from ..storage import VaultStore
 from .canonical import sha256_hex, utc_now_rfc3339
 from .gateway_client import GatewayServiceClient, GatewayServiceError
+from .ops_artifacts import ensure_artifact_schema, record_artifact_version
 from .schemas import (
     DidStr,
     GatewayContractError,
@@ -754,6 +755,137 @@ def _source_json(inp: ImportPreviewInput | ImportCreateInput) -> str:
     )
 
 
+def _import_artifact_source(
+    inp: ImportPreviewInput | ImportCreateInput, *, transfer_id: str | None = None
+) -> tuple[str, str, str]:
+    """返回导入原件的 (source_kind, source_ref_id, source_uri)。"""
+    if isinstance(inp.source, TransferSource):
+        effective_id = (transfer_id or inp.source.transfer_id or "").strip()
+        return (
+            "gateway_import",
+            effective_id[:256],
+            f"gateway-transfer://{effective_id}",
+        )
+    data_did = str(inp.source.data_did)
+    return "gateway_import", data_did[:256], data_did
+
+
+def _record_import_artifact(
+    store: VaultStore,
+    *,
+    batch_id: str,
+    space_id: str,
+    project_id: str,
+    raw_bytes: bytes,
+    safe_name: str,
+    media_type: str,
+    source_kind: str,
+    source_ref_id: str,
+    source_uri: str,
+) -> dict[str, Any]:
+    """把导入原件登记为不可变 artifact 版本（artifact_id 与批次一致）。"""
+    return record_artifact_version(
+        store,
+        artifact_id=batch_id,
+        version_id="v1",
+        space_id=space_id,
+        project_id=project_id,
+        kind="document",
+        name=(safe_name.strip() or "upload.bin")[:240],
+        media_type=media_type,
+        raw_bytes=raw_bytes,
+        source_kind=source_kind,
+        source_ref_id=source_ref_id,
+        source_uri=source_uri,
+    )
+
+
+def _ensure_existing_import_artifact(
+    store: VaultStore,
+    *,
+    job_row: sqlite3.Row,
+    space_id: str,
+    project_id: str,
+    inp: ImportCreateInput,
+    transfer_id: str | None,
+    request_id: str,
+) -> None:
+    """幂等重放时复用既有导入原件版本；缺失则从归档批次补齐。"""
+    batch_id = str(job_row["batch_id"] or "")
+    if not batch_id:
+        return
+    ensure_artifact_schema(store)
+    with store.connect() as db:
+        existing = db.execute(
+            """SELECT 1 FROM vault_artifact_versions
+               WHERE artifact_id = ? AND version_id = 'v1'""",
+            (batch_id,),
+        ).fetchone()
+        if existing is not None:
+            return
+        batch = db.execute(
+            "SELECT * FROM import_batches WHERE id = ?", (batch_id,)
+        ).fetchone()
+        evidence = db.execute(
+            """SELECT media_type, original_name FROM evidence_files
+               WHERE batch_id = ? LIMIT 1""",
+            (batch_id,),
+        ).fetchone()
+    if batch is None:
+        raise GatewayContractError(
+            status_code=404,
+            code="IMPORT_BATCH_NOT_FOUND",
+            message="Linked import batch was not found.",
+            request_id=request_id,
+        )
+    raw_relpath = str(batch["raw_relpath"] or "")
+    data_dir = store.data_dir.resolve()
+    target = (store.data_dir / raw_relpath).resolve()
+    if (
+        not raw_relpath
+        or not target.is_relative_to(data_dir)
+        or not target.is_file()
+    ):
+        raise GatewayContractError(
+            status_code=503,
+            code="CONTENT_DIGEST_MISMATCH",
+            message="Archived import content is missing or unreadable.",
+            request_id=request_id,
+        )
+    raw = target.read_bytes()
+    if sha256_hex(raw) != str(batch["file_sha256"]):
+        raise GatewayContractError(
+            status_code=503,
+            code="CONTENT_DIGEST_MISMATCH",
+            message="Archived import content does not match stored SHA-256 digest.",
+            request_id=request_id,
+        )
+    safe_name = str(
+        (evidence["original_name"] if evidence and evidence["original_name"] else None)
+        or batch["original_filename"]
+        or "upload.bin"
+    )
+    media_type = str(
+        (evidence["media_type"] if evidence and evidence["media_type"] else None)
+        or "application/octet-stream"
+    )
+    source_kind, source_ref_id, source_uri = _import_artifact_source(
+        inp, transfer_id=transfer_id
+    )
+    _record_import_artifact(
+        store,
+        batch_id=batch_id,
+        space_id=space_id,
+        project_id=project_id,
+        raw_bytes=raw,
+        safe_name=safe_name,
+        media_type=media_type,
+        source_kind=source_kind,
+        source_ref_id=source_ref_id,
+        source_uri=source_uri,
+    )
+
+
 def _parse_error_json(value: Any) -> dict[str, Any] | None:
     """解析 gateway_jobs.error_json 为字典。"""
     if value is None:
@@ -1007,6 +1139,71 @@ async def op_import_create(
     store = _store_of(tenant_app)
     ensure_imports_jobs_schema(store)
 
+    # 幂等重放：同一 request_id 复用既有导入任务与原件版本，不重复归档。
+    with store.connect() as db:
+        existing_job = db.execute(
+            """SELECT * FROM gateway_jobs
+               WHERE request_id = ? AND operation_id = 'import.create'
+               ORDER BY created_at ASC, rowid ASC LIMIT 1""",
+            (request_id,),
+        ).fetchone()
+    if existing_job is not None:
+        if (
+            str(existing_job["space_id"]) != space_id
+            or str(existing_job["project_id"]) != project_id
+            or str(existing_job["source_json"] or "") != _source_json(inp)
+            or str(existing_job["preview_id"] or "") != (inp.preview_id or "")
+            or int(existing_job["extract_flag"] or 0) != (1 if inp.extract else 0)
+        ):
+            raise GatewayContractError(
+                status_code=409,
+                code="IDEMPOTENCY_CONFLICT",
+                message="request_id was already used for a different import request.",
+                request_id=request_id,
+            )
+        _ensure_existing_import_artifact(
+            store,
+            job_row=existing_job,
+            space_id=space_id,
+            project_id=project_id,
+            inp=inp,
+            transfer_id=transfer_id,
+            request_id=request_id,
+        )
+        with store.connect() as db:
+            batch_meta = db.execute(
+                """SELECT file_size, message_count FROM import_batches
+                   WHERE id = ?""",
+                (existing_job["batch_id"],),
+            ).fetchone()
+        file_size = int(batch_meta["file_size"] or 0) if batch_meta else 0
+        document_total = (
+            int(batch_meta["message_count"] or 0) if batch_meta else 0
+        )
+        return (
+            202,
+            _row_to_job_view(existing_job),
+            [
+                _meter(
+                    request_id, attempt_id, "accepted_record_count", "record", "1"
+                ),
+                _meter(
+                    request_id,
+                    attempt_id,
+                    "ingested_bytes",
+                    "byte",
+                    str(file_size),
+                ),
+                _meter(
+                    request_id,
+                    attempt_id,
+                    "document_count",
+                    "document",
+                    str(document_total),
+                ),
+            ],
+        )
+
     preview_id = inp.preview_id
     preview_row: sqlite3.Row | None = None
     if preview_id is not None:
@@ -1168,6 +1365,25 @@ async def op_import_create(
     except Exception:
         shutil.rmtree(batch_dir, ignore_errors=True)
         raise
+
+    artifact_transfer_id = transfer_id
+    if artifact_transfer_id is None and preview_row is not None:
+        artifact_transfer_id = str(preview_row["transfer_id"] or "") or None
+    source_kind, source_ref_id, source_uri = _import_artifact_source(
+        inp, transfer_id=artifact_transfer_id
+    )
+    _record_import_artifact(
+        store,
+        batch_id=batch_id,
+        space_id=space_id,
+        project_id=project_id,
+        raw_bytes=raw,
+        safe_name=safe_name,
+        media_type=media_type,
+        source_kind=source_kind,
+        source_ref_id=source_ref_id,
+        source_uri=source_uri,
+    )
 
     job_view = {
         "job_id": job_id,

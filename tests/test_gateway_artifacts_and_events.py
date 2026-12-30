@@ -807,6 +807,8 @@ async def test_gateway_service_client_token_cache_and_events_signature(
         )
         assert len(token_calls) == 1
         assert token_calls[0]["grant_type"] == "client_credentials"
+        assert token_calls[0]["client_id"] == "vault-service"
+        assert token_calls[0]["resource"] == "https://gateway.test/v1/integrations/vault"
         assert token_calls[0]["client_assertion_type"] == (
             "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
         )

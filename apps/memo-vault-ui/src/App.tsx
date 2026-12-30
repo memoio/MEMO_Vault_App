@@ -13,6 +13,8 @@ import KnowledgeExport from "./KnowledgeExport";
 import WebDataExport from "./WebDataExport";
 import TrackInventory from "./TrackInventory";
 import AdpExport from "./AdpExport";
+import GatewayCompatCard from "./GatewayCompatCard";
+import { isActiveGatewayMode, subscribeGatewaySpaceChange } from "./ownerSession";
 import memoLogoBlue from "./assets/memo-logo-blue.png";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import {
@@ -230,7 +232,8 @@ function MemoryPackPage({
     if (scopeInitialized.current || projects.length === 0) return;
     scopeInitialized.current = true;
     const personal = projects.find((project) => project.project_id === "personal");
-    setSelectedProjects(personal ? [personal.project_id] : []);
+    const fallback = projects.find((project) => !project.parent_project_id) ?? projects[0];
+    setSelectedProjects(personal ? [personal.project_id] : fallback ? [fallback.project_id] : []);
   }, [projects]);
 
   useEffect(() => {
@@ -524,6 +527,8 @@ export default function App() {
   const { user, logout } = useAuthSession();
   const { locale, dateLocale, tr } = useI18n();
   const authText = getAuthorizationText(locale);
+  const gatewayActive = isActiveGatewayMode();
+  const [spaceVersion, setSpaceVersion] = useState(0);
 
   const pages = [
     { id: "imports" as const, title: tr("导入", "Import"), description: tr("安全检查、预览并归档原始记录。", "Inspect, preview, and safely archive raw records.") },
@@ -648,6 +653,23 @@ export default function App() {
   const selectedSourceMessage = useRef<HTMLElement | null>(null);
   const page = pages.find((item) => item.id === pageId) ?? pages[0];
 
+  useEffect(() => subscribeGatewaySpaceChange(() => {
+    setSpaceVersion((current) => current + 1);
+    setProjects([]);
+    setProjectId("");
+    setLibraryProjectId("all");
+    setLibraryCounts([]);
+    setLibraryMemories([]);
+    setLibrarySelected(null);
+    setLibraryDetail(null);
+    setCandidates([]);
+    setSelectedCandidateId(null);
+    setCandidateDrafts({});
+    setPreview(null);
+    setBatch(null);
+    setStep(0);
+  }), []);
+
   useEffect(() => {
     if (!sourceOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -695,7 +717,7 @@ export default function App() {
         setHealthError(message);
       });
     return () => { active = false; window.clearInterval(timer); };
-  }, []);
+  }, [spaceVersion]);
 
   useEffect(() => {
     if (pageId !== "review") return;
@@ -713,7 +735,7 @@ export default function App() {
         if (active && sequence === candidateRequestSequence.current) setCandidateError(reason instanceof Error ? reason.message : pickLocale("无法读取候选内容。", "Failed to load candidate memories."));
       });
     return () => { active = false; };
-  }, [pageId, candidateStatusFilter, candidateKindFilter, candidateOriginFilter, candidateEvidenceFilter, candidateBatchFilter]);
+  }, [pageId, candidateStatusFilter, candidateKindFilter, candidateOriginFilter, candidateEvidenceFilter, candidateBatchFilter, spaceVersion]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setLibraryQuery(librarySearchInput), 250);
@@ -732,7 +754,7 @@ export default function App() {
       })
       .finally(() => { if (active) setLibrarySummaryLoading(false); });
     return () => { active = false; };
-  }, [pageId, libraryReload]);
+  }, [pageId, libraryReload, spaceVersion]);
 
   useEffect(() => {
     if (pageId !== "library") return;
@@ -763,7 +785,7 @@ export default function App() {
       })
       .finally(() => { if (active) setLibraryLoading(false); });
     return () => { active = false; };
-  }, [pageId, libraryProjectId, libraryQuery, libraryStatus, projects, libraryReload]);
+  }, [pageId, libraryProjectId, libraryQuery, libraryStatus, projects, libraryReload, spaceVersion]);
 
   useEffect(() => {
     if (!librarySelected) return;
@@ -1250,6 +1272,7 @@ export default function App() {
 
         <div hidden={pageId !== "authorization"}>
           <AuthorizationMcpPage
+            key={spaceVersion}
             projects={projects}
             draft={authorizationDraft}
             onOpenPack={() => setPageId("pack")}
@@ -1263,11 +1286,11 @@ export default function App() {
           />
         </div>
         {pageId === "agent-chat" ? (
-          <AgentChatPage projects={projects} />
+          <AgentChatPage key={spaceVersion} projects={projects} />
         ) : pageId === "billing" ? (
-          <BillingPage projects={projects} onOpenGrants={() => setPageId("authorization")} />
+          <BillingPage key={spaceVersion} projects={projects} onOpenGrants={() => setPageId("authorization")} />
         ) : pageId === "adp" ? (
-          <AdpExport />
+          <AdpExport key={spaceVersion} />
         ) : pageId === "authorization" ? null : pageId === "pack" ? (
           <div className="export-center">
             <nav className="export-tabs" aria-label={tr("导出类型", "Export tabs")}>
@@ -1276,10 +1299,10 @@ export default function App() {
               <button className={exportTab === 'web' ? 'selected' : ''} onClick={() => setExportTab('web')}>{tr("Web 数据", "Web Data")}</button>
             </nav>
             {exportTab === 'memory'
-              ? <MemoryPackPage projects={projects} projectLoadError={projectLoadError} onRetryProjects={retryProjects} onAuthorize={draft => { setAuthorizationDraft(draft); setPageId("authorization"); }} />
+              ? <MemoryPackPage key={spaceVersion} projects={projects} projectLoadError={projectLoadError} onRetryProjects={retryProjects} onAuthorize={draft => { setAuthorizationDraft(draft); setPageId("authorization"); }} />
               : exportTab === 'knowledge'
-                ? <KnowledgeExport projects={projects} />
-                : <WebDataExport projects={projects} />}
+                ? (gatewayActive ? <GatewayCompatCard title={tr("Knowledge 文档导出在 Gateway 模式下不可用", "Knowledge document export is unavailable in Gateway mode")} description={tr("该导出页使用旧直连 /api/v1/knowledge-export/* 接口，Gateway 模式下不会发送这些请求。", "This export page uses legacy direct /api/v1/knowledge-export/* endpoints, which Gateway mode never sends.")} /> : <KnowledgeExport projects={projects} />)
+                : (gatewayActive ? <GatewayCompatCard title={tr("Web 数据导出在 Gateway 模式下不可用", "Web Data export is unavailable in Gateway mode")} description={tr("该导出页使用旧直连 /api/v1/data-vault/* 接口，Gateway 模式下不会发送这些请求。", "This export page uses legacy direct /api/v1/data-vault/* endpoints, which Gateway mode never sends.")} /> : <WebDataExport projects={projects} />)}
           </div>
         ) : pageId === "library" ? (
           <section className="workspace library-workspace">
@@ -1468,7 +1491,7 @@ export default function App() {
                   {sources.map((item) => (
                     <button
                       className={`source-card ${source === item.id ? "selected" : ""} ${!item.available ? "unavailable" : ""}`}
-                      disabled={!item.available}
+                      disabled={!item.available || (gatewayActive && item.id === "claude")}
                       key={item.id}
                       onClick={() => setSource(item.id)}
                     >
@@ -1510,7 +1533,7 @@ export default function App() {
               </div>
             ) : null}
 
-            {source === "claude" && step > 0 ? <ClaudeImport projects={projects} projectId={projectId} onProjectChange={setProjectId} onCreateProject={openProjectCreate} onBack={clearWorkflow} onReview={() => setPageId("review")} step={step} onStepChange={setStep} /> : null}
+            {source === "claude" && step > 0 ? (gatewayActive ? <GatewayCompatCard title={tr("Claude 专用导入在 Gateway 模式下不可用", "Claude-specific import is unavailable in Gateway mode")} description={tr("Claude 专用导入依赖旧直连 /api/v1/imports/* 扩展接口；Gateway 模式请使用通用导入或切换到直连 Vault。", "Claude-specific import relies on legacy direct /api/v1/imports/* extensions; use generic import in Gateway mode or switch to direct Vault.")} /> : <ClaudeImport projects={projects} projectId={projectId} onProjectChange={setProjectId} onCreateProject={openProjectCreate} onBack={clearWorkflow} onReview={() => setPageId("review")} step={step} onStepChange={setStep} />) : null}
             {step === 1 && source !== "claude" ? (
               <div className="import-card">
                 <h2>{tr("上传与检查", "Upload & Inspect")}</h2>
@@ -1668,8 +1691,8 @@ export default function App() {
                 <div className="notice success">{tr(`✓ 原文已归档：${batch.conversation_count} 个会话 / ${batch.message_count} 条消息。关闭此页也不会丢失数据。`, `✓ Raw file archived: ${batch.conversation_count} conversations / ${batch.message_count} messages. Safe to close this page.`)}</div>
                 <h2>{tr("抽取与审核", "Extract & Review")}</h2>
                 <p className="subtle">{tr("原文归档与 EverOS 抽取是分开的。抽取失败不会影响已归档文件。", "Raw archiving and EverOS extraction are decoupled—extraction failures never affect archived files.")}</p>
-                <TrackInventory batchId={batch.batch_id} />
-                {source === "chatgpt" ? <ChatGPTReview batchId={batch.batch_id} /> : null}
+                {!gatewayActive && <TrackInventory batchId={batch.batch_id} />}
+                {!gatewayActive && source === "chatgpt" ? <ChatGPTReview batchId={batch.batch_id} /> : null}
                 <div className="extract-options">
                   <button className="extract-option" disabled={busy || extractState === "done"} onClick={() => void runExtraction()}>
                     <strong>{extractState === "done" ? tr("此批次已抽取，请前往候选审核", "Batch Extracted · Go to Candidate Review") : busy ? tr("正在调用候选抽取服务…", "Requesting Candidate Extraction…") : tr("立即抽取候选记忆", "Extract Candidate Memories")}</strong>

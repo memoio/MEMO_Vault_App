@@ -1,6 +1,21 @@
 // Owner credentials remain in memory; the session cookie is HTTP-only.
 let csrfToken = "";
 let accountId = "";
+let gatewayDirectFallback = false;
+let gatewaySpaces: GatewaySpace[] = [];
+let gatewaySpaceId = "";
+type GatewaySpaceChangeListener = (spaceId: string) => void;
+const gatewaySpaceListeners = new Set<GatewaySpaceChangeListener>();
+
+export interface GatewaySpace {
+  space_id: string;
+  display_name: string;
+  platform: string;
+  project_ids: string[];
+  status: string;
+  revision: number;
+  agent_did: string | null;
+}
 
 const AUTH_SYNC_CHANNEL = "memo-vault-auth-sync";
 const AUTH_SYNC_STORAGE_KEY = "memo_vault_auth_sync_event";
@@ -32,6 +47,54 @@ export function gatewayBaseUrl(): string {
     return window.location.origin.replace(/\/+$/, "");
   }
   return "";
+}
+
+// Active gateway mode means the build opted into Gateway and the user has not
+// explicitly switched to the direct-Vault fallback.
+export function isActiveGatewayMode(): boolean {
+  return isGatewayMode() && !gatewayDirectFallback;
+}
+
+export function setGatewayDirectFallback(active: boolean) {
+  gatewayDirectFallback = active;
+}
+
+export function switchToDirectVault() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("memo-vault-switch-direct"));
+  }
+}
+
+export function getGatewaySpaces(): GatewaySpace[] {
+  return gatewaySpaces;
+}
+
+export function setGatewaySpaces(spaces: GatewaySpace[]) {
+  gatewaySpaces = spaces;
+}
+
+export function getGatewaySpaceId(): string {
+  return gatewaySpaceId;
+}
+
+export function setGatewaySpaceId(spaceId: string) {
+  const next = String(spaceId ?? "");
+  if (next === gatewaySpaceId) return;
+  gatewaySpaceId = next;
+  for (const listener of [...gatewaySpaceListeners]) {
+    try {
+      listener(next);
+    } catch {
+      // ignore listener failures
+    }
+  }
+}
+
+export function subscribeGatewaySpaceChange(listener: GatewaySpaceChangeListener): () => void {
+  gatewaySpaceListeners.add(listener);
+  return () => {
+    gatewaySpaceListeners.delete(listener);
+  };
 }
 
 function resolveGatewayUrl(input: RequestInfo | URL): RequestInfo | URL {

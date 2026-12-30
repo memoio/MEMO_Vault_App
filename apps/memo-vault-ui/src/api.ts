@@ -1,5 +1,6 @@
 import { pickLocale } from "./i18n";
-import { ownerFetch } from "./ownerSession";
+import { isActiveGatewayMode, ownerFetch } from "./ownerSession";
+import * as gatewayAdapter from "./gatewayAdapter";
 export type FeatureStatus = "not_started" | "ready";
 
 export interface VaultHealth {
@@ -313,6 +314,7 @@ export async function previewMemoryPack(
   request: PackPreviewRequest,
   signal?: AbortSignal,
 ): Promise<PackPreview> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayPreviewMemoryPack(request, signal);
   return requestData<PackPreview>(await ownerFetch("/api/v1/packs/preview", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -322,6 +324,7 @@ export async function previewMemoryPack(
 }
 
 export async function exportMemoryPack(request: PackExportRequest): Promise<PackExport> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayExportMemoryPack(request);
   return requestData<PackExport>(await ownerFetch("/api/v1/packs/export", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -330,10 +333,12 @@ export async function exportMemoryPack(request: PackExportRequest): Promise<Pack
 }
 
 export async function getHealth(): Promise<VaultHealth> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayGetHealth();
   return requestData<VaultHealth>(await ownerFetch("/api/v1/system/health"));
 }
 
 export async function getProjects(): Promise<ProjectSpace[]> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayGetProjects();
   const result = await requestData<{ projects: ProjectSpace[] }>(
     await ownerFetch("/api/v1/projects"),
   );
@@ -341,6 +346,7 @@ export async function getProjects(): Promise<ProjectSpace[]> {
 }
 
 export async function getMemoryLibrarySummary(): Promise<LibraryProjectCount[]> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayGetMemoryLibrarySummary();
   const result = await requestData<{ projects: LibraryProjectCount[] }>(
     await ownerFetch("/api/v1/memories/summary"),
   );
@@ -352,6 +358,7 @@ export async function getLibraryMemories(
   query: string,
   status: LibraryStatus,
 ): Promise<LibraryListResult> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayGetLibraryMemories(projectId, query, status);
   const params = new URLSearchParams({ project_id: projectId, status });
   if (query.trim()) params.set("q", query.trim());
   return requestData<LibraryListResult>(
@@ -363,6 +370,7 @@ export async function getLibraryMemory(
   projectId: string,
   memoryId: string,
 ): Promise<LibraryMemoryDetail> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayGetLibraryMemory(projectId, memoryId);
   const params = new URLSearchParams({ project_id: projectId });
   return requestData<LibraryMemoryDetail>(
     await ownerFetch(`/api/v1/memories/${encodeURIComponent(memoryId)}?${params.toString()}`),
@@ -374,6 +382,7 @@ export async function createProject(
   parentProjectId: string | null,
   description: string,
 ): Promise<ProjectSpace> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayCreateProject(name, parentProjectId, description);
   return requestData<ProjectSpace>(
     await ownerFetch("/api/v1/projects", {
       method: "POST",
@@ -390,6 +399,9 @@ export async function correctLibraryMemory(
   externalUse: LibraryMemory["external_use"],
   note: string,
 ): Promise<LibraryMemoryDetail> {
+  if (isActiveGatewayMode()) {
+    return gatewayAdapter.gatewayCorrectLibraryMemory(projectId, memory, content, externalUse, note);
+  }
   const params = new URLSearchParams({ project_id: projectId });
   return requestData<LibraryMemoryDetail>(await ownerFetch(`/api/v1/memories/${encodeURIComponent(memory.id)}?${params.toString()}`, {
     method: "PATCH",
@@ -402,6 +414,7 @@ export async function withdrawLibraryMemory(
   projectId: string,
   memory: LibraryMemory,
 ): Promise<LibraryMemoryDetail> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayWithdrawLibraryMemory(projectId, memory);
   const params = new URLSearchParams({ project_id: projectId });
   return requestData<LibraryMemoryDetail>(await ownerFetch(`/api/v1/memories/${encodeURIComponent(memory.id)}/withdraw?${params.toString()}`, {
     method: "POST",
@@ -414,6 +427,7 @@ export async function deleteLibraryMemory(
   projectId: string,
   memory: LibraryMemory,
 ): Promise<LibraryMemoryDetail> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayDeleteLibraryMemory(projectId, memory);
   const params = new URLSearchParams({ project_id: projectId, revision: String(memory.revision) });
   return requestData<LibraryMemoryDetail>(await ownerFetch(`/api/v1/memories/${encodeURIComponent(memory.id)}?${params.toString()}`, {
     method: "DELETE",
@@ -426,6 +440,7 @@ export async function previewImport(
   projectId: string,
   signal: AbortSignal,
 ): Promise<ImportPreview> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayPreviewImport(file, sourceType, projectId, signal);
   const form = new FormData();
   form.append("file", file);
   form.append("source_type", sourceType);
@@ -436,6 +451,7 @@ export async function previewImport(
 }
 
 export async function cancelPreview(previewId: string): Promise<void> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayCancelPreview(previewId);
   await requestData<{ cancelled: boolean }>(
     await ownerFetch(`/api/v1/imports/previews/${encodeURIComponent(previewId)}`, {
       method: "DELETE",
@@ -447,6 +463,7 @@ export async function commitImport(
   previewId: string,
   projectId: string,
 ): Promise<ImportBatch> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayCommitImport(previewId, projectId);
   return requestData<ImportBatch>(
     await ownerFetch("/api/v1/imports/commit", {
       method: "POST",
@@ -457,10 +474,12 @@ export async function commitImport(
 }
 
 export async function getImportStatus(batchId: string): Promise<ImportBatch & { extraction_result: ExtractionResult | null; error_message: string | null }> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayGetImportStatus(batchId);
   return requestData(await ownerFetch(`/api/v1/imports/${encodeURIComponent(batchId)}/status`));
 }
 
 export async function extractImport(batchId: string): Promise<ExtractionResult> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayExtractImport(batchId);
   const base = `/api/v1/imports/${encodeURIComponent(batchId)}`;
   const start = await ownerFetch(`${base}/extract/start`, { method: "POST" });
   if (start.status === 409) {
@@ -495,6 +514,7 @@ export async function extractImport(batchId: string): Promise<ExtractionResult> 
 }
 
 export async function getCandidates(filters: { status?: string; kind?: string; origin?: string; evidence?: string; batch_id?: string } = {}): Promise<ReviewCandidate[]> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayGetCandidates(filters);
   const params = new URLSearchParams();
   if (filters.status && filters.status !== "all") params.set("status", filters.status);
   if (filters.kind) params.set("kind", filters.kind);
@@ -517,6 +537,7 @@ export interface ManualCandidateInput {
 }
 
 export async function createManualCandidate(input: ManualCandidateInput): Promise<ReviewCandidate> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayCreateManualCandidate(input);
   return requestData<ReviewCandidate>(await ownerFetch("/api/v1/candidates", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -529,6 +550,7 @@ export async function getCandidateSource(
   messageId: string,
   content: string,
 ): Promise<SourceConversation> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayGetCandidateSource(candidateId, messageId, content);
   return requestData<SourceConversation>(await ownerFetch(
     `/api/v1/candidates/${encodeURIComponent(candidateId)}/source/${encodeURIComponent(messageId)}`,
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }) },
@@ -538,6 +560,7 @@ export async function getCandidateSource(
 export interface CandidateChanges { content: string; kind: CandidateKind; namespace: string; validity_days: 30 | 90 | null; external_use: "ask" | "allow" | "deny" }
 
 export async function confirmCandidate(candidate: ReviewCandidate, changes: CandidateChanges, confirmAsManual = false): Promise<void> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayConfirmCandidate(candidate, changes, confirmAsManual);
   await requestData<{ id: string; status: string; everos_memory_id: string; revision: number }>(
     await ownerFetch(`/api/v1/candidates/${encodeURIComponent(candidate.id)}/confirm`, {
       method: "POST",
@@ -557,6 +580,7 @@ export async function confirmCandidate(candidate: ReviewCandidate, changes: Cand
 }
 
 export async function rejectCandidate(candidate: ReviewCandidate): Promise<void> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayRejectCandidate(candidate);
   await requestData<{ id: string; status: string }>(
     await ownerFetch(`/api/v1/candidates/${encodeURIComponent(candidate.id)}/reject`, {
       method: "POST",
@@ -600,6 +624,7 @@ export interface ClaudeContent {
   report: { warnings?: string[]; counts?: Record<string, number> };
 }
 export async function claudeRequest<T>(path: string, method = 'GET', body?: BodyInit): Promise<T> {
+  if (isActiveGatewayMode()) return gatewayAdapter.gatewayClaudeRequest<T>(path, method, body);
   return requestData<T>(await ownerFetch(`/api/v1/${path}`, {
     method, body, headers: typeof body === 'string' ? { 'Content-Type': 'application/json' } : undefined,
   }));

@@ -13,10 +13,15 @@ import {
   broadcastOwnerSessionChange,
   gatewayBaseUrl,
   gatewayFetch,
+  getGatewaySpaceId,
   isGatewayMode,
   ownerFetch,
+  setGatewayDirectFallback,
+  setGatewaySpaceId,
+  setGatewaySpaces,
   setOwnerCsrf,
   subscribeOwnerSessionChange,
+  type GatewaySpace,
 } from "./ownerSession";
 import memoLogoBlue from "./assets/memo-logo-blue.png";
 
@@ -154,6 +159,8 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
     detail: string;
   } | null>(null);
   const [gatewaySpacesCount, setGatewaySpacesCount] = useState<number | null>(null);
+  const [gatewaySpaces, setGatewaySpacesState] = useState<GatewaySpace[]>([]);
+  const [gatewaySpaceId, setGatewaySpaceIdState] = useState("");
   const [gatewayError, setGatewayError] = useState("");
   const [user, setUser] = useState<AuthUser | null>(null);
   const [mode, setMode] = useState<"login" | "register" | "agent-id">("login");
@@ -177,6 +184,20 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
   const userIdRef = useRef("");
   userIdRef.current = user?.id ?? "";
   const gatewayRefreshRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    setGatewayDirectFallback(directFallback);
+  }, [directFallback]);
+
+  useEffect(() => {
+    const onSwitchDirect = () => {
+      setGatewayError("");
+      setDirectFallback(true);
+      setChecking(true);
+    };
+    window.addEventListener("memo-vault-switch-direct", onSwitchDirect);
+    return () => window.removeEventListener("memo-vault-switch-direct", onSwitchDirect);
+  }, []);
 
   const applyAuthenticatedSession = useCallback((payload: { csrf_token?: string | null; user?: AuthUser | null }) => {
     const nextUser = payload?.user ?? null;
@@ -212,6 +233,10 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
         setUser(null);
         setReady(false);
         setGatewaySpacesCount(null);
+        setGatewaySpacesState([]);
+        setGatewaySpaces([]);
+        setGatewaySpaceIdState("");
+        setGatewaySpaceId("");
         setGatewayView({
           authenticated: false,
           detail: tr(
@@ -345,12 +370,42 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
             if (Array.isArray(record.spaces)) spacesList = record.spaces;
             else if (Array.isArray(record.items)) spacesList = record.items;
           }
-          const spacesCount = spacesList ? spacesList.length : null;
+          const normalizedSpaces: GatewaySpace[] = (spacesList ?? []).flatMap((item) => {
+            if (!item || typeof item !== "object" || Array.isArray(item)) return [];
+            const record = item as Record<string, unknown>;
+            const spaceId = typeof record.space_id === "string" ? record.space_id : "";
+            if (!spaceId) return [];
+            return [{
+              space_id: spaceId,
+              display_name:
+                typeof record.display_name === "string" && record.display_name
+                  ? record.display_name
+                  : spaceId,
+              platform: typeof record.platform === "string" ? record.platform : "",
+              project_ids: Array.isArray(record.project_ids)
+                ? record.project_ids.filter((value): value is string => typeof value === "string")
+                : [],
+              status: typeof record.status === "string" ? record.status : "active",
+              revision: typeof record.revision === "number" ? record.revision : 1,
+              agent_did: typeof record.agent_did === "string" ? record.agent_did : null,
+            }];
+          });
+          const spacesCount = normalizedSpaces.length;
+          const previousSpaceId = getGatewaySpaceId();
+          const nextSpaceId =
+            normalizedSpaces.find((space) => space.space_id === previousSpaceId)?.space_id ??
+            normalizedSpaces.find((space) => space.platform === "memo_vault")?.space_id ??
+            normalizedSpaces[0]?.space_id ??
+            "";
           if (!active) return;
           setOwnerCsrf("", nextUser.id);
           setUser(nextUser);
           setReady(true);
           setGatewaySpacesCount(spacesCount);
+          setGatewaySpaces(normalizedSpaces);
+          setGatewaySpacesState(normalizedSpaces);
+          setGatewaySpaceId(nextSpaceId);
+          setGatewaySpaceIdState(nextSpaceId);
           setGatewayView({
             authenticated: true,
             detail: tr(
@@ -363,6 +418,10 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
           setOwnerCsrf("", "");
           setUser(null);
           setReady(false);
+          setGatewaySpacesState([]);
+          setGatewaySpaces([]);
+          setGatewaySpaceIdState("");
+          setGatewaySpaceId("");
           setGatewayError(
             reason instanceof Error
               ? localizeServerText(reason.message, locale)
@@ -848,6 +907,7 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
+              flexWrap: "wrap",
               gap: 12,
               padding: "8px 16px",
               fontSize: 13,
@@ -868,6 +928,35 @@ export default function OwnerSessionGate({ children }: { children: ReactNode }) 
                   )
                 : ""}
             </span>
+            {gatewaySpaces.length > 0 && (
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <span>{tr("空间", "Space")}</span>
+                <select
+                  aria-label={tr("选择 Gateway 记忆空间", "Select Gateway memory space")}
+                  value={gatewaySpaceId}
+                  disabled={gatewaySpaces.length <= 1}
+                  onChange={(event) => {
+                    const nextSpaceId = event.target.value;
+                    setGatewaySpaceId(nextSpaceId);
+                    setGatewaySpaceIdState(nextSpaceId);
+                  }}
+                  style={{
+                    padding: "2px 6px",
+                    borderRadius: 6,
+                    border: "1px solid #b9d4f2",
+                    background: "#ffffff",
+                    color: "#14508c",
+                    fontSize: 13,
+                  }}
+                >
+                  {gatewaySpaces.map((space) => (
+                    <option key={space.space_id} value={space.space_id}>
+                      {space.display_name || space.space_id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <button
               type="button"
               className="auth-inline-link"

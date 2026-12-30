@@ -437,7 +437,7 @@ export default function AuthorizationMcpPage({ projects, draft, onOpenPack, onDr
       if (operation === 'search_memory' || operation === 'build_context') body.query = query;
       if (operation === 'get_memory' || operation === 'get_evidence') body.memory_id = memoryId;
       if (operation === 'get_evidence') body.evidence_id = evidenceId;
-      const response = await callGateway(normalizedToken, operation, body, controller.signal);
+      const response = await callGateway(normalizedToken, operation, body, controller.signal, selected.id);
       if (serial !== sequence.current) return;
       setResult({ status: response.status, ok: response.ok, elapsed: Math.round(performance.now() - started), receipt: response.receipt, data: response.result });
       await refresh();

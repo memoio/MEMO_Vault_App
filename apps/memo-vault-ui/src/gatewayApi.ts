@@ -1,5 +1,19 @@
 import { pickLocale } from './i18n';
-import { ownerFetch } from './ownerSession';
+import { isActiveGatewayMode, ownerFetch } from './ownerSession';
+import {
+  gatewayCallGateway,
+  gatewayCreateGrant,
+  gatewayCreatePackDraft,
+  gatewayDeleteGrant,
+  gatewayGatewayStatus,
+  gatewayGetGrantAudit,
+  gatewayGetGrantCredential,
+  gatewayListGrants,
+  gatewayPauseGateway,
+  gatewayRevokeGrant,
+  gatewayRotateGrant,
+  gatewayVerifyGrantToken,
+} from './gatewayAdapter';
 import type { PackKind, PackExportRequest } from './api';
 
 export type GrantMode = 'live_scope' | 'approved_pack';
@@ -35,6 +49,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown, requestK
   return result.data as T;
 }
 export async function listGrants(bucket: 'all' | 'active' | 'history', limit: number, offset: number): Promise<GatewayGrantPage> {
+  if (isActiveGatewayMode()) return gatewayListGrants(bucket, limit, offset);
   const response = await request<unknown>(`/grants?bucket=${bucket}&limit=${limit}&offset=${offset}`);
   // Older Vault processes return a bare array and ignore pagination parameters.
   if (Array.isArray(response)) {
@@ -51,16 +66,17 @@ export async function listGrants(bucket: 'all' | 'active' | 'history', limit: nu
   }
   throw new Error(pickLocale('授权列表响应格式无效，请刷新 Vault 服务后重试。', 'Invalid grant list response format. Restart Vault service and retry.'));
 }
-export const getGrantCredential = (id: string) => request<{ token: string }>(`/grants/${encodeURIComponent(id)}/credential`, 'POST');
-export const verifyGrantToken = (id: string, token: string) => request<{ matches: boolean }>(`/grants/${encodeURIComponent(id)}/verify-token`, 'POST', { token });
-export const gatewayStatus = () => request<GatewayStatus>('/gateway/status');
-export const pauseGateway = (paused: boolean) => request<{ paused: boolean }>(`/gateway/${paused ? 'pause' : 'resume'}`, 'POST');
-export const createGrant = (body: GrantInput, requestKey: string) => request<Grant>('/grants', 'POST', body, requestKey);
-export const revokeGrant = (id: string) => request(`/grants/${encodeURIComponent(id)}`, 'DELETE');
-export const deleteGrant = (id: string) => request(`/grants/${encodeURIComponent(id)}/permanent`, 'DELETE');
-export const rotateGrant = (id: string) => request<Grant>(`/grants/${encodeURIComponent(id)}/rotate`, 'POST');
-export const getGrantAudit = (id: string) => request<AuditRow[]>(`/grants/${encodeURIComponent(id)}/audit`);
+export const getGrantCredential = (id: string) => isActiveGatewayMode() ? gatewayGetGrantCredential(id) : request<{ token: string }>(`/grants/${encodeURIComponent(id)}/credential`, 'POST');
+export const verifyGrantToken = (id: string, token: string) => isActiveGatewayMode() ? gatewayVerifyGrantToken(id, token) : request<{ matches: boolean }>(`/grants/${encodeURIComponent(id)}/verify-token`, 'POST', { token });
+export const gatewayStatus = () => isActiveGatewayMode() ? gatewayGatewayStatus() : request<GatewayStatus>('/gateway/status');
+export const pauseGateway = (paused: boolean) => isActiveGatewayMode() ? gatewayPauseGateway(paused) : request<{ paused: boolean }>(`/gateway/${paused ? 'pause' : 'resume'}`, 'POST');
+export const createGrant = (body: GrantInput, requestKey: string) => isActiveGatewayMode() ? gatewayCreateGrant(body, requestKey) : request<Grant>('/grants', 'POST', body, requestKey);
+export const revokeGrant = (id: string) => isActiveGatewayMode() ? gatewayRevokeGrant(id) : request(`/grants/${encodeURIComponent(id)}`, 'DELETE');
+export const deleteGrant = (id: string) => isActiveGatewayMode() ? gatewayDeleteGrant(id) : request(`/grants/${encodeURIComponent(id)}/permanent`, 'DELETE');
+export const rotateGrant = (id: string) => isActiveGatewayMode() ? gatewayRotateGrant(id) : request<Grant>(`/grants/${encodeURIComponent(id)}/rotate`, 'POST');
+export const getGrantAudit = (id: string) => isActiveGatewayMode() ? gatewayGetGrantAudit(id) : request<AuditRow[]>(`/grants/${encodeURIComponent(id)}/audit`);
 export async function createPackDraft(body: PackExportRequest): Promise<FixedDraft> {
+  if (isActiveGatewayMode()) return gatewayCreatePackDraft(body);
   const result = await request<{
     draft_id: string; included_count: number; project_ids: string[];
     estimated_tokens?: number; unit_price_per_1k?: number; amount_usdc?: number;
@@ -69,7 +85,8 @@ export async function createPackDraft(body: PackExportRequest): Promise<FixedDra
   if (body.evidence_mode !== 'none' && body.evidence_mode !== 'id') throw new Error('Unsupported evidence mode');
   return { ...result, kinds: body.kinds, token_budget: body.token_budget, evidence_mode: body.evidence_mode };
 }
-export async function callGateway(token: string, operation: GatewayOperation, body: Record<string, unknown>, signal?: AbortSignal) {
+export async function callGateway(token: string, operation: GatewayOperation, body: Record<string, unknown>, signal?: AbortSignal, grantId?: string) {
+  if (isActiveGatewayMode()) return gatewayCallGateway(token, operation, body, signal, grantId);
   const response = await ownerFetch('/api/v1/gateway/test', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
     body: JSON.stringify({ token, operation, body }),

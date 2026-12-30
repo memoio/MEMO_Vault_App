@@ -271,6 +271,9 @@ class GatewayServiceClient:
         )
         form = {
             "grant_type": "client_credentials",
+            "client_id": self._client_id,
+            "resource": self.config.gateway_integration_resource
+            or f"{self._base_url}/v1/integrations/vault",
             "client_assertion_type": JWT_BEARER_ASSERTION_TYPE,
             "client_assertion": assertion,
             "scope": scope,
@@ -338,6 +341,8 @@ class GatewayServiceClient:
         token = await self.get_service_token(scope)
         headers: dict[str, str] = {
             "Authorization": f"Bearer {token}",
+            "X-Vault-Environment": self.config.environment,
+            "X-Vault-Chain-Id": str(self.config.chain_id),
             "Accept": "application/json",
         }
         if extra_headers:

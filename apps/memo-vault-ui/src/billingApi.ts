@@ -1,5 +1,16 @@
 import { pickLocale } from "./i18n";
-import { ownerFetch } from "./ownerSession";
+import { isActiveGatewayMode, ownerFetch } from "./ownerSession";
+
+function assertDirectBillingMode() {
+  if (isActiveGatewayMode()) {
+    throw new Error(
+      pickLocale(
+        "Gateway 统一模式下用量与支付由 Gateway Web（/gateway/usage 与 /gateway/billing）提供，旧直连计费接口不会在 Gateway 模式下请求。",
+        "Usage and billing are provided by Gateway Web (/gateway/usage and /gateway/billing) in Gateway mode; legacy direct billing endpoints are not requested.",
+      ),
+    );
+  }
+}
 
 export type McpBillingItem = {
   id: string;
@@ -157,6 +168,7 @@ function extractError(payload: unknown, fallback: string): string {
 export async function getMcpExportBilling(
   query: McpBillingQuery = {}
 ): Promise<McpBillingResponse> {
+  assertDirectBillingMode();
   const params = new URLSearchParams();
   if (query.page) params.set("page", String(query.page));
   if (query.page_size) params.set("page_size", String(query.page_size));
@@ -184,6 +196,7 @@ export async function getMcpExportBilling(
 }
 
 export async function getWalletStatus(address: string): Promise<WalletStatusInfo> {
+  assertDirectBillingMode();
   const response = await ownerFetch(
     `/api/v1/billing/wallet-status?address=${encodeURIComponent(address)}`
   );
@@ -200,6 +213,7 @@ export async function preparePackPayment(
   draftId: string,
   payerAddress: string
 ): Promise<PreparedPaymentOrder> {
+  assertDirectBillingMode();
   const response = await ownerFetch("/api/v1/billing/pay/prepare", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -219,6 +233,7 @@ export async function settlePackPayment(params: {
   payer_address: string;
   signature: string;
 }): Promise<SettledPaymentOrder> {
+  assertDirectBillingMode();
   const response = await ownerFetch("/api/v1/billing/pay/settle", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -234,6 +249,7 @@ export async function settlePackPayment(params: {
 }
 
 export async function prepareQrPayment(draftId: string): Promise<QrPaymentOrder> {
+  assertDirectBillingMode();
   const response = await ownerFetch("/api/v1/billing/pay/prepare-qr", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -253,6 +269,7 @@ export async function checkQrPayment(params: {
   tx_hash?: string;
   simulate_sandbox?: boolean;
 }): Promise<QrPaymentCheckResult> {
+  assertDirectBillingMode();
   const response = await ownerFetch("/api/v1/billing/pay/check-qr", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -369,6 +386,7 @@ export async function getUsageOrders(params?: {
   page?: number;
   page_size?: number;
 }): Promise<UsageOrdersResponse> {
+  assertDirectBillingMode();
   const qs = new URLSearchParams();
   if (params?.status) qs.set("status", params.status);
   if (params?.page) qs.set("page", String(params.page));
@@ -390,6 +408,7 @@ export async function createX402SimQuote(params: {
   project_id?: string;
   query?: string;
 }): Promise<X402SimQuote> {
+  assertDirectBillingMode();
   const response = await ownerFetch("/api/v1/billing/x402-sim/quote", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -412,6 +431,7 @@ export async function executeX402SimOrder(params: {
   order: UsagePaymentOrder;
   delivered_preview: Record<string, unknown> | null;
 }> {
+  assertDirectBillingMode();
   const response = await ownerFetch("/api/v1/billing/x402-sim/execute", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

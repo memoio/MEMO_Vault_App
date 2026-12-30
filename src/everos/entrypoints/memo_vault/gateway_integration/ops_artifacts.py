@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS vault_artifact_versions (
     kind TEXT NOT NULL,
     source_kind TEXT NOT NULL DEFAULT '',
     source_ref_id TEXT NOT NULL DEFAULT '',
+    source_uri TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     media_type TEXT NOT NULL,
     byte_length TEXT NOT NULL,
@@ -108,6 +109,17 @@ def ensure_artifact_schema(tenant_store: VaultStore) -> None:
     """在租户库中增量初始化原始资料版本表（幂等）。"""
     with tenant_store.connect() as db:
         db.execute(_ARTIFACT_TABLE_SQL)
+        columns = {
+            str(row["name"])
+            for row in db.execute(
+                "PRAGMA table_info(vault_artifact_versions)"
+            ).fetchall()
+        }
+        if "source_uri" not in columns:
+            db.execute(
+                "ALTER TABLE vault_artifact_versions "
+                "ADD COLUMN source_uri TEXT NOT NULL DEFAULT ''"
+            )
         db.execute(_ARTIFACT_INDEX_SQL)
 
 
@@ -231,6 +243,7 @@ def _row_to_artifact_version(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any
         "byte_length": str(row["byte_length"]),
         "content_sha256": str(row["content_sha256"]),
         "created_at": str(row["created_at"]),
+        "source_uri": str(row["source_uri"] or ""),
         "data_did": str(data_did) if data_did is not None else None,
         "data_did_version": int(data_did_version)
         if data_did_version is not None
@@ -269,6 +282,7 @@ def _validate_record_fields(
     raw_bytes: Any,
     source_kind: Any,
     source_ref_id: Any,
+    source_uri: Any,
     request_id: str,
 ) -> dict[str, Any]:
     """校验 record_artifact_version 的字段类型与长度约束。"""
@@ -301,14 +315,21 @@ def _validate_record_fields(
             message="Field 'raw_bytes' must be bytes.",
             request_id=request_id,
         )
-    if not isinstance(source_kind, str) or not isinstance(source_ref_id, str):
+    if (
+        not isinstance(source_kind, str)
+        or not isinstance(source_ref_id, str)
+        or not isinstance(source_uri, str)
+    ):
         raise GatewayContractError(
             status_code=422,
             code="VALIDATION_FAILED",
-            message="Fields 'source_kind' and 'source_ref_id' must be strings.",
+            message=(
+                "Fields 'source_kind', 'source_ref_id' and 'source_uri' "
+                "must be strings."
+            ),
             request_id=request_id,
         )
-    if len(source_kind) > 64 or len(source_ref_id) > 256:
+    if len(source_kind) > 64 or len(source_ref_id) > 256 or len(source_uri) > 2048:
         raise GatewayContractError(
             status_code=422,
             code="VALIDATION_FAILED",
@@ -326,6 +347,7 @@ def _validate_record_fields(
         "raw_bytes": bytes(raw_bytes),
         "source_kind": source_kind,
         "source_ref_id": source_ref_id,
+        "source_uri": source_uri,
     }
 
 
@@ -342,6 +364,7 @@ def record_artifact_version(
     raw_bytes: bytes,
     source_kind: str = "",
     source_ref_id: str = "",
+    source_uri: str = "",
 ) -> dict[str, Any]:
     """持久化不可变原始字节与版本元数据，返回标准 ArtifactVersion 字典。"""
     request_id = f"rec_{version_id}"
@@ -356,6 +379,7 @@ def record_artifact_version(
         raw_bytes=raw_bytes,
         source_kind=source_kind,
         source_ref_id=source_ref_id,
+        source_uri=source_uri,
         request_id=request_id,
     )
     _validate_blob_segment(fields["artifact_id"], "artifact_id", request_id)
@@ -411,11 +435,11 @@ def record_artifact_version(
             db.execute(
                 """INSERT INTO vault_artifact_versions
                    (artifact_id, version_id, space_id, project_id, kind,
-                    source_kind, source_ref_id, name, media_type, byte_length,
-                    content_sha256, blob_relpath, data_did, data_did_version,
-                    chain_id, registration_status, registration_proof_json,
-                    created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL,
+                    source_kind, source_ref_id, source_uri, name, media_type,
+                    byte_length, content_sha256, blob_relpath, data_did,
+                    data_did_version, chain_id, registration_status,
+                    registration_proof_json, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL,
                            NULL, 'unregistered', NULL, ?, ?)""",
                 (
                     fields["artifact_id"],
@@ -425,6 +449,7 @@ def record_artifact_version(
                     fields["kind"],
                     fields["source_kind"],
                     fields["source_ref_id"],
+                    fields["source_uri"],
                     fields["name"],
                     fields["media_type"],
                     byte_length,

@@ -39,6 +39,7 @@ from ..routes.plugin_ingest import (
 )
 from ..storage import VaultStore
 from .canonical import canonical_sha256, utc_now_rfc3339
+from .ops_artifacts import record_artifact_version
 from .schemas import (
     CursorStr,
     DelegationClaims,
@@ -331,6 +332,8 @@ def _format_data_vault_delivery(
         "candidate_count": 0,
         "supports_memory_extraction": False,
         "artifact_id": None,
+        "artifact_version": "v1",
+        "content_sha256": str(row["html_sha256"] or ""),
         "idempotent_replay": idempotent_replay,
         "archived_at": row["created_at"],
         "job_id": None,
@@ -350,7 +353,8 @@ def _format_agent_delivery(
     """把 Agent Vault 投递记录转换为标准 CaptureDelivery（含批次提取状态）。"""
     with store.connect() as connection:
         batch = connection.execute(
-            """SELECT status, extraction_status, archived_at, error_code, error_message
+            """SELECT status, extraction_status, archived_at, error_code,
+                      error_message, file_sha256
                FROM import_batches WHERE id = ?""",
             (row["batch_id"],),
         ).fetchone()
@@ -380,6 +384,10 @@ def _format_agent_delivery(
         "candidate_count": int(candidate_count),
         "supports_memory_extraction": True,
         "artifact_id": None,
+        "artifact_version": "v1",
+        "content_sha256": (
+            str(batch["file_sha256"]) if batch and batch["file_sha256"] else ""
+        ),
         "idempotent_replay": idempotent_replay,
         "archived_at": (
             batch["archived_at"]
@@ -402,6 +410,71 @@ def _to_rfc3339(value: Any) -> str:
     if text.endswith("+00:00"):
         return text[:-6] + "Z"
     return text
+
+
+_ARTIFACT_VERSION_ID = "v1"
+
+
+def _ensure_web_capture_artifact(
+    store: VaultStore,
+    row: Any,
+    *,
+    space_id: str,
+    project_id: str,
+    raw_bytes: bytes | None = None,
+) -> dict[str, Any]:
+    """为 Data Vault 网页归档记录不可变原件版本（幂等且不覆盖 Data DID）。"""
+    if raw_bytes is None:
+        raw_bytes = (store.data_dir / str(row["html_relpath"] or "")).read_bytes()
+    return record_artifact_version(
+        store,
+        artifact_id=str(row["record_id"]),
+        version_id=_ARTIFACT_VERSION_ID,
+        space_id=space_id,
+        project_id=project_id,
+        kind="web_page",
+        name=(str(row["title"] or "").strip() or "page.html")[:240],
+        media_type="text/html",
+        raw_bytes=raw_bytes,
+        source_kind="plugin_capture",
+        source_ref_id=str(row["request_id"]),
+        source_uri=str(row["source_url"] or ""),
+    )
+
+
+def _ensure_conversation_capture_artifact(
+    store: VaultStore,
+    row: Any,
+    *,
+    space_id: str,
+    project_id: str,
+    raw_bytes: bytes | None = None,
+) -> dict[str, Any]:
+    """为 Agent Vault 对话投递记录不可变原件版本（幂等且不覆盖 Data DID）。"""
+    if raw_bytes is None:
+        with store.connect() as connection:
+            batch = connection.execute(
+                "SELECT raw_relpath FROM import_batches WHERE id = ?",
+                (row["batch_id"],),
+            ).fetchone()
+        rel_raw = str(batch["raw_relpath"] or "") if batch else ""
+        raw_bytes = (store.data_dir / rel_raw).read_bytes()
+    return record_artifact_version(
+        store,
+        artifact_id=str(row["record_id"]),
+        version_id=_ARTIFACT_VERSION_ID,
+        space_id=space_id,
+        project_id=project_id,
+        kind="conversation",
+        name=(str(row["title"] or "").strip() or "plugin-conversation.json")[
+            :240
+        ],
+        media_type="application/json",
+        raw_bytes=raw_bytes,
+        source_kind="plugin_capture",
+        source_ref_id=str(row["request_id"]),
+        source_uri=str(row["source_url"] or ""),
+    )
 
 
 async def op_capture_web(
@@ -470,6 +543,12 @@ async def op_capture_web(
                 str(link["gateway_request_id"]) if link else request_id
             ),
             idempotent_replay=True,
+        )
+        _ensure_web_capture_artifact(
+            store,
+            existing,
+            space_id=delivery["space_id"],
+            project_id=project_id,
         )
         return (
             200,
@@ -560,6 +639,13 @@ async def op_capture_web(
 
     assert row is not None
     byte_len = len(html_bytes)
+    _ensure_web_capture_artifact(
+        store,
+        row,
+        space_id=str(space["space_id"]),
+        project_id=project_id,
+        raw_bytes=html_bytes,
+    )
     delivery = _format_data_vault_delivery(
         row,
         space_id=str(space["space_id"]),
@@ -642,6 +728,12 @@ async def op_capture_conversation(
                 str(link["gateway_request_id"]) if link else request_id
             ),
             idempotent_replay=True,
+        )
+        _ensure_conversation_capture_artifact(
+            store,
+            existing,
+            space_id=delivery["space_id"],
+            project_id=project_id,
         )
         return (
             200,
@@ -868,6 +960,13 @@ async def op_capture_conversation(
 
     assert row is not None
     byte_len = len(raw_bytes)
+    _ensure_conversation_capture_artifact(
+        store,
+        row,
+        space_id=str(space["space_id"]),
+        project_id=project_id,
+        raw_bytes=raw_bytes,
+    )
     delivery = _format_agent_delivery(
         store,
         row,
