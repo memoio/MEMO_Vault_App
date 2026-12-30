@@ -1530,6 +1530,377 @@ def op_account_link_status(
     return result, _meter_events(claims, "account.link.status")
 
 
+def _match_verified_vault_users(
+    db: sqlite3.Connection,
+    *,
+    verified_wallet: str,
+    verified_email: str,
+) -> dict[str, set[str]]:
+    """按 RS256 已验证钱包/邮箱匹配真实独立 Vault 用户（排除 memo_did: 合成占位账号）。"""
+    matched_reasons: dict[str, set[str]] = {}
+    if not verified_wallet and not verified_email:
+        return matched_reasons
+    tables = {
+        str(r["name"])
+        for r in db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    if verified_wallet:
+        if "vault_identity_links" in tables:
+            rows = db.execute(
+                """SELECT user_id FROM vault_identity_links
+                   WHERE identity_type = 'wallet' AND identity_scope = 'global'
+                     AND LOWER(identity_value) = ?""",
+                (verified_wallet,),
+            ).fetchall()
+            for row in rows:
+                matched_reasons.setdefault(str(row["user_id"]), set()).add(
+                    "verified_wallet"
+                )
+        if "vault_registration_payments" in tables:
+            rows = db.execute(
+                """SELECT user_id FROM vault_registration_payments
+                   WHERE LOWER(active_payer) = ? AND user_id IS NOT NULL""",
+                (verified_wallet,),
+            ).fetchall()
+            for row in rows:
+                matched_reasons.setdefault(str(row["user_id"]), set()).add(
+                    "verified_wallet"
+                )
+    if verified_email:
+        if "vault_identity_links" in tables:
+            rows = db.execute(
+                """SELECT user_id FROM vault_identity_links
+                   WHERE identity_type = 'verified_email' AND identity_scope = 'global'
+                     AND LOWER(identity_value) = ?""",
+                (verified_email,),
+            ).fetchall()
+            for row in rows:
+                matched_reasons.setdefault(str(row["user_id"]), set()).add(
+                    "verified_email"
+                )
+        rows = db.execute(
+            """SELECT id FROM vault_email_users
+               WHERE LOWER(email) = ? AND email NOT LIKE 'memo_did:%'""",
+            (verified_email,),
+        ).fetchall()
+        for row in rows:
+            matched_reasons.setdefault(str(row["id"]), set()).add("verified_email")
+    # 过滤掉不存在或属于 Gateway 合成占位账号的记录
+    filtered: dict[str, set[str]] = {}
+    for user_id, reasons in matched_reasons.items():
+        user_row = db.execute(
+            "SELECT id, email FROM vault_email_users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if user_row is None:
+            continue
+        if str(user_row["email"] or "").startswith("memo_did:"):
+            continue
+        filtered[user_id] = reasons
+    return filtered
+
+
+def _read_tenant_project_ids(tenant_db_path: Path | str) -> list[str]:
+    """只读读取租户库中现有 project_spaces 的 project_id 列表。"""
+    path = Path(tenant_db_path)
+    if not path.is_file():
+        return []
+    uri = f"{path.resolve().as_uri()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        tables = {
+            str(row["name"])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        if "project_spaces" not in tables:
+            return []
+        rows = conn.execute(
+            "SELECT project_id FROM project_spaces ORDER BY created_at ASC, project_id ASC"
+        ).fetchall()
+        return [str(r["project_id"]) for r in rows if r["project_id"]]
+    finally:
+        conn.close()
+
+
+def _is_auto_sync_blocked_by_account_link(
+    db: sqlite3.Connection,
+    *,
+    gateway_account_id: str,
+    target_user_id: str,
+) -> bool:
+    """尊重内部迁移接口的显式解除关联（unlinked）与冲突（conflict）状态。"""
+    other_active = db.execute(
+        """SELECT 1 FROM gateway_account_links
+           WHERE legacy_vault_user_id = ?
+             AND gateway_account_id != ?
+             AND status IN ('pending', 'linked', 'conflict')
+           LIMIT 1""",
+        (target_user_id, gateway_account_id),
+    ).fetchone()
+    if other_active is not None:
+        return True
+    self_blocked = db.execute(
+        """SELECT 1 FROM gateway_account_links
+           WHERE legacy_vault_user_id = ?
+             AND gateway_account_id = ?
+             AND status IN ('unlinked', 'conflict')
+           ORDER BY created_at DESC, link_id DESC
+           LIMIT 1""",
+        (target_user_id, gateway_account_id),
+    ).fetchone()
+    if self_blocked is None:
+        return False
+    # 若该账号之后又显式重新关联为 linked，则不再视为阻塞
+    latest = db.execute(
+        """SELECT status FROM gateway_account_links
+           WHERE legacy_vault_user_id = ?
+             AND gateway_account_id = ?
+           ORDER BY created_at DESC, link_id DESC
+           LIMIT 1""",
+        (target_user_id, gateway_account_id),
+    ).fetchone()
+    return latest is not None and str(latest["status"]) in {"unlinked", "conflict"}
+
+
+def resolve_or_sync_unified_link(
+    store: GatewayIntegrationStore,
+    claims: DelegationClaims,
+    *,
+    owner_did: str,
+    account_id: str | None = None,
+    ensure_legacy_space: bool = True,
+) -> dict[str, Any] | None:
+    """统一登录自动识别并复用现有独立 Vault namespace（绝不自动合并双边有数据租户）。
+
+    仅接受 RS256 委托 JWT 中经验证的 verified_wallet / verified_email 声明。
+    """
+    clean_acc = (account_id or claims.account_id or "").strip()
+    if clean_acc and not owner_did.startswith("did:memo:account:"):
+        upgraded = store.upgrade_account_to_memo_did(
+            claims.environment, clean_acc, owner_did
+        )
+        if upgraded is not None and str(upgraded.get("status") or "") != "active":
+            return upgraded
+
+    verified_wallet = (claims.verified_wallet or "").strip().lower()
+    verified_email = (claims.verified_email or "").strip().lower()
+    can_match_verified = claims.actor_type in {"memo", "app"} and bool(
+        verified_wallet or verified_email
+    )
+    gateway_account_id = clean_acc or owner_did
+    now_iso = utc_now_rfc3339()
+
+    with store.root_store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        ensure_account_link_tables(db)
+
+        existing_row = db.execute(
+            """SELECT environment, memo_did, vault_user_id, namespace,
+                      oidc_iss, oidc_sub, account_id, status, created_at, updated_at
+               FROM vault_memo_did_links
+               WHERE environment = ? AND memo_did = ?""",
+            (claims.environment, owner_did),
+        ).fetchone()
+        existing = dict(existing_row) if existing_row is not None else None
+
+        if existing is not None and str(existing.get("status") or "active") != "active":
+            return existing
+
+        if existing is not None and clean_acc and not existing.get("account_id"):
+            db.execute(
+                """UPDATE vault_memo_did_links
+                   SET account_id = ?, updated_at = ?
+                   WHERE environment = ? AND memo_did = ?""",
+                (clean_acc, now_iso, claims.environment, owner_did),
+            )
+            existing["account_id"] = clean_acc
+
+        def _maybe_ensure_legacy_space(target_user_id: str, target_namespace: str) -> None:
+            if not ensure_legacy_space:
+                return
+            if _is_auto_sync_blocked_by_account_link(
+                db,
+                gateway_account_id=gateway_account_id,
+                target_user_id=target_user_id,
+            ):
+                return
+            active_legacy = db.execute(
+                """SELECT space_id FROM gateway_agent_spaces
+                   WHERE environment = ? AND owner_memo_did = ?
+                     AND client_space_key = ? AND status = 'active'""",
+                (claims.environment, owner_did, f"legacy:{target_user_id}"),
+            ).fetchone()
+            if active_legacy is not None:
+                return
+            # 仅当没有活跃 legacy 空间、且该独立租户已存在项目或业务数据时才物化空间视图
+            archived_legacy = db.execute(
+                """SELECT space_id FROM gateway_agent_spaces
+                   WHERE environment = ? AND owner_memo_did = ?
+                     AND client_space_key = ? AND status != 'active'""",
+                (claims.environment, owner_did, f"legacy:{target_user_id}"),
+            ).fetchone()
+            if archived_legacy is not None:
+                return
+            tenant_path = _canonical_tenant_path(store.root_store, target_namespace)
+            if not _tenant_has_business_data(tenant_path):
+                return
+            project_ids = _read_tenant_project_ids(tenant_path)
+            user_row = db.execute(
+                "SELECT display_name FROM vault_email_users WHERE id = ?",
+                (target_user_id,),
+            ).fetchone()
+            label = (
+                str(user_row["display_name"]).strip()
+                if user_row is not None and user_row["display_name"]
+                else ""
+            )
+            display_name = (
+                f"{label} · Vault"
+                if label and not label.startswith("did:memo:")
+                else "Vault Space"
+            )
+            _upsert_linked_space(
+                db,
+                environment=claims.environment,
+                owner_memo_did=owner_did,
+                legacy_vault_user_id=target_user_id,
+                legacy_namespace=target_namespace,
+                project_ids=project_ids,
+                display_name=display_name,
+                description="Auto-synced Vault space via unified identity.",
+                now_iso=now_iso,
+            )
+
+        if not can_match_verified:
+            return existing
+
+        matched = _match_verified_vault_users(
+            db, verified_wallet=verified_wallet, verified_email=verified_email
+        )
+        matched_ids = sorted(matched.keys())
+
+        if existing is not None:
+            current_uid = str(existing["vault_user_id"])
+            current_ns = str(existing["namespace"])
+            if current_uid in matched_ids:
+                _maybe_ensure_legacy_space(current_uid, current_ns)
+                return existing
+            if len(matched_ids) != 1:
+                return existing
+            target_uid = matched_ids[0]
+            if _is_auto_sync_blocked_by_account_link(
+                db, gateway_account_id=gateway_account_id, target_user_id=target_uid
+            ):
+                return existing
+            if (
+                _find_active_memo_did_binding_conflict(
+                    db,
+                    environment=claims.environment,
+                    legacy_vault_user_id=target_uid,
+                    allowed_owner_did=owner_did,
+                    account_id=clean_acc or None,
+                )
+                is not None
+            ):
+                return existing
+            # 只有当前 Gateway 占位租户完全为空（零业务数据且零活跃空间）时才无损复用目标 namespace
+            current_spaces = db.execute(
+                """SELECT 1 FROM gateway_agent_spaces
+                   WHERE environment = ? AND owner_memo_did = ?
+                     AND vault_user_id = ? AND status = 'active'
+                   LIMIT 1""",
+                (claims.environment, owner_did, current_uid),
+            ).fetchone()
+            if current_spaces is not None:
+                return existing
+            current_path = _canonical_tenant_path(store.root_store, current_ns)
+            if _tenant_has_business_data(current_path):
+                return existing
+            space_row = db.execute(
+                "SELECT namespace FROM vault_user_spaces WHERE user_id = ?",
+                (target_uid,),
+            ).fetchone()
+            if space_row is None or not str(space_row["namespace"] or "").strip():
+                return existing
+            target_ns = str(space_row["namespace"])
+            db.execute(
+                """UPDATE vault_memo_did_links
+                   SET vault_user_id = ?, namespace = ?, account_id = ?, updated_at = ?
+                   WHERE environment = ? AND memo_did = ?""",
+                (
+                    target_uid,
+                    target_ns,
+                    clean_acc or str(existing.get("account_id") or ""),
+                    now_iso,
+                    claims.environment,
+                    owner_did,
+                ),
+            )
+            _maybe_ensure_legacy_space(target_uid, target_ns)
+            rebound = dict(existing)
+            rebound["vault_user_id"] = target_uid
+            rebound["namespace"] = target_ns
+            if clean_acc:
+                rebound["account_id"] = clean_acc
+            rebound["updated_at"] = now_iso
+            return rebound
+
+        # 尚无 vault_memo_did_links 记录：仅在唯一命中且无阻塞/冲突时复用现有独立 Vault 租户
+        if len(matched_ids) != 1:
+            return None
+        target_uid = matched_ids[0]
+        if _is_auto_sync_blocked_by_account_link(
+            db, gateway_account_id=gateway_account_id, target_user_id=target_uid
+        ):
+            return None
+        if (
+            _find_active_memo_did_binding_conflict(
+                db,
+                environment=claims.environment,
+                legacy_vault_user_id=target_uid,
+                allowed_owner_did=owner_did,
+                account_id=clean_acc or None,
+            )
+            is not None
+        ):
+            return None
+        space_row = db.execute(
+            "SELECT namespace FROM vault_user_spaces WHERE user_id = ?",
+            (target_uid,),
+        ).fetchone()
+        if space_row is None or not str(space_row["namespace"] or "").strip():
+            return None
+        target_ns = str(space_row["namespace"])
+        db.execute(
+            """INSERT OR IGNORE INTO vault_memo_did_links
+               (environment, memo_did, vault_user_id, namespace, account_id, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, 'active', ?, ?)""",
+            (
+                claims.environment,
+                owner_did,
+                target_uid,
+                target_ns,
+                clean_acc,
+                now_iso,
+                now_iso,
+            ),
+        )
+        _maybe_ensure_legacy_space(target_uid, target_ns)
+        linked = db.execute(
+            """SELECT environment, memo_did, vault_user_id, namespace,
+                      oidc_iss, oidc_sub, account_id, status, created_at, updated_at
+               FROM vault_memo_did_links
+               WHERE environment = ? AND memo_did = ?""",
+            (claims.environment, owner_did),
+        ).fetchone()
+        return dict(linked) if linked is not None else None
+
+
 def op_account_link_discover(
     store: GatewayIntegrationStore,
     claims: DelegationClaims,
@@ -1560,59 +1931,13 @@ def op_account_link_discover(
             _meter_events(claims, "account.link.discover"),
         )
 
-    matched_reasons: dict[str, set[str]] = {}
     root_store = store.root_store
     with root_store.connect() as db:
         ensure_account_link_tables(db)
         db.commit()
-        tables = {
-            str(r["name"])
-            for r in db.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            ).fetchall()
-        }
-        if verified_wallet:
-            if "vault_identity_links" in tables:
-                rows = db.execute(
-                    """SELECT user_id FROM vault_identity_links
-                       WHERE identity_type = 'wallet' AND identity_scope = 'global'
-                         AND identity_value = ?""",
-                    (verified_wallet,),
-                ).fetchall()
-                for row in rows:
-                    matched_reasons.setdefault(str(row["user_id"]), set()).add(
-                        "verified_wallet"
-                    )
-            if "vault_registration_payments" in tables:
-                rows = db.execute(
-                    """SELECT user_id FROM vault_registration_payments
-                       WHERE active_payer = ? AND user_id IS NOT NULL""",
-                    (verified_wallet,),
-                ).fetchall()
-                for row in rows:
-                    matched_reasons.setdefault(str(row["user_id"]), set()).add(
-                        "verified_wallet"
-                    )
-        if verified_email:
-            if "vault_identity_links" in tables:
-                rows = db.execute(
-                    """SELECT user_id FROM vault_identity_links
-                       WHERE identity_type = 'verified_email' AND identity_scope = 'global'
-                         AND identity_value = ?""",
-                    (verified_email,),
-                ).fetchall()
-                for row in rows:
-                    matched_reasons.setdefault(str(row["user_id"]), set()).add(
-                        "verified_email"
-                    )
-            rows = db.execute(
-                "SELECT id FROM vault_email_users WHERE LOWER(email) = ?",
-                (verified_email,),
-            ).fetchall()
-            for row in rows:
-                matched_reasons.setdefault(str(row["id"]), set()).add(
-                    "verified_email"
-                )
+        matched_reasons = _match_verified_vault_users(
+            db, verified_wallet=verified_wallet, verified_email=verified_email
+        )
 
         candidates: list[dict[str, Any]] = []
         for user_id in sorted(matched_reasons):

@@ -31,6 +31,7 @@ from .ops_account_link import (
     op_account_link_preview,
     op_account_link_status,
     op_account_link_unlink,
+    resolve_or_sync_unified_link,
 )
 from .ops_artifacts import (
     op_artifact_describe,
@@ -1408,7 +1409,13 @@ class GatewayDispatcher:
             all_spaces = [space]
             target_spaces = [space]
         else:
-            link = self.store.get_memo_did_link(self.config.environment, owner_did)
+            link = resolve_or_sync_unified_link(
+                self.store,
+                claims,
+                owner_did=owner_did,
+                account_id=req.resource.account_id or claims.account_id,
+                ensure_legacy_space=False,
+            )
             if link is None:
                 if op == "capture.list":
                     return 200, {"items": [], "next_cursor": None}, []
@@ -2142,7 +2149,14 @@ class GatewayDispatcher:
         )
         offset = _decode_cursor(inp.cursor, binding, req.request_id)
 
-        if self.store.get_memo_did_link(self.config.environment, owner_did) is None:
+        link = resolve_or_sync_unified_link(
+            self.store,
+            claims,
+            owner_did=owner_did,
+            account_id=req.resource.account_id or claims.account_id,
+            ensure_legacy_space=(claims.actor_type in {"memo", "app"}),
+        )
+        if link is None:
             return 200, {"items": [], "next_cursor": None}
 
         all_spaces = [
@@ -2197,7 +2211,13 @@ class GatewayDispatcher:
                 )
             return 200, _public_space(existing)
 
-        link = self.store.ensure_memo_did_link(
+        link = resolve_or_sync_unified_link(
+            self.store,
+            claims,
+            owner_did=owner_did,
+            account_id=account_id,
+            ensure_legacy_space=False,
+        ) or self.store.ensure_memo_did_link(
             self.config.environment, owner_did, account_id=account_id
         )
         tenant_store = self._tenant_store_for_namespace(link["namespace"])
@@ -2393,7 +2413,16 @@ class GatewayDispatcher:
                     message="Owner MEMO DID is required.",
                     request_id=req.request_id,
                 )
-            if self.store.get_memo_did_link(self.config.environment, owner_did) is None:
+            if (
+                resolve_or_sync_unified_link(
+                    self.store,
+                    claims,
+                    owner_did=owner_did,
+                    account_id=req.resource.account_id or claims.account_id,
+                    ensure_legacy_space=(claims.actor_type in {"memo", "app"}),
+                )
+                is None
+            ):
                 return 200, {"items": [], "next_cursor": None}
             target_spaces = [
                 self._hydrate_space(s)
