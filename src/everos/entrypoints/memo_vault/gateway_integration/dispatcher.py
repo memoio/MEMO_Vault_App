@@ -581,6 +581,29 @@ class GatewayDispatcher:
     def _tenant_store_for_namespace(self, namespace: str) -> VaultStore:
         return self._tenant_app_for_namespace(namespace).state.vault_store
 
+    def _hydrate_space(self, space: dict[str, Any]) -> dict[str, Any]:
+        """历史关联空间（memo_vault_legacy）实时同步租户库全部 project_id，支持双向项目可见。"""
+        if (
+            str(space.get("platform") or "") != "memo_vault_legacy"
+            or str(space.get("status") or "active") != "active"
+        ):
+            return space
+        try:
+            tenant_store = self._tenant_store_for_namespace(space["_namespace"])
+            live_pids = [str(p["project_id"]) for p in tenant_store.list_projects()]
+        except Exception:
+            return space
+        merged: list[str] = []
+        seen: set[str] = set()
+        for pid in [*space.get("project_ids", []), *live_pids]:
+            if pid and pid not in seen:
+                seen.add(pid)
+                merged.append(pid)
+        hydrated = {**space, "project_ids": merged}
+        if not hydrated.get("_root_project_id") and merged:
+            hydrated["_root_project_id"] = merged[0]
+        return hydrated
+
     def _require_space(
         self,
         claims: DelegationClaims,
@@ -623,7 +646,7 @@ class GatewayDispatcher:
                     message="Not authorized to access this memory space.",
                     request_id=request_id,
                 )
-        return space
+        return self._hydrate_space(space)
 
     def _check_space_access(
         self,
@@ -832,7 +855,7 @@ class GatewayDispatcher:
                     valid_until=None,
                     quote_basis=None,
                 )
-            allowed_projects = list(space["project_ids"])
+            allowed_projects = list(self._hydrate_space(space)["project_ids"])
             if claims.project_ids:
                 allowed_projects = [
                     pid for pid in allowed_projects if pid in set(claims.project_ids)
@@ -2122,13 +2145,16 @@ class GatewayDispatcher:
         if self.store.get_memo_did_link(self.config.environment, owner_did) is None:
             return 200, {"items": [], "next_cursor": None}
 
-        all_spaces = self.store.list_spaces(
-            environment=self.config.environment,
-            owner_memo_did=owner_did,
-            platform=inp.platform,
-            agent_did=agent_filter,
-            status=status_filter,
-        )
+        all_spaces = [
+            self._hydrate_space(s)
+            for s in self.store.list_spaces(
+                environment=self.config.environment,
+                owner_memo_did=owner_did,
+                platform=inp.platform,
+                agent_did=agent_filter,
+                status=status_filter,
+            )
+        ]
         page_items = [_public_space(s) for s in all_spaces[offset : offset + limit]]
         next_cursor = (
             _encode_cursor(offset + limit, binding)
@@ -2369,13 +2395,16 @@ class GatewayDispatcher:
                 )
             if self.store.get_memo_did_link(self.config.environment, owner_did) is None:
                 return 200, {"items": [], "next_cursor": None}
-            target_spaces = self.store.list_spaces(
-                environment=self.config.environment,
-                owner_memo_did=owner_did,
-                platform=inp.platform,
-                agent_did=claims.agent_did if claims.actor_type == "agent" else None,
-                status="active",
-            )
+            target_spaces = [
+                self._hydrate_space(s)
+                for s in self.store.list_spaces(
+                    environment=self.config.environment,
+                    owner_memo_did=owner_did,
+                    platform=inp.platform,
+                    agent_did=claims.agent_did if claims.actor_type == "agent" else None,
+                    status="active",
+                )
+            ]
 
         scoped_project_ids = set(claims.project_ids) if claims.project_ids else None
         items: list[dict[str, Any]] = []

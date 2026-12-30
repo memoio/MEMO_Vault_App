@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS gateway_account_links (
     previous_namespace TEXT,
     tenant_rebound INTEGER NOT NULL DEFAULT 0,
     dual_tenant_detected INTEGER NOT NULL DEFAULT 0,
+    archived_space_ids_json TEXT,
     created_at TEXT NOT NULL,
     confirmed_at TEXT,
     unlinked_at TEXT
@@ -151,6 +152,7 @@ def ensure_account_link_tables(conn: sqlite3.Connection) -> None:
         ("previous_namespace", "TEXT"),
         ("tenant_rebound", "INTEGER NOT NULL DEFAULT 0"),
         ("dual_tenant_detected", "INTEGER NOT NULL DEFAULT 0"),
+        ("archived_space_ids_json", "TEXT"),
     ):
         if column not in link_present:
             conn.execute(
@@ -1201,6 +1203,43 @@ def op_account_link_confirm(
             now_iso=now_iso,
         )
 
+        # 若为解除关联后重新关联，按 archived_space_ids_json 精确恢复关联期间创建的 Gateway 空间（零重复、零丢失）
+        restored_space_ids: list[str] = [linked_space_id]
+        prev_unlinked_rows = db.execute(
+            """SELECT archived_space_ids_json FROM gateway_account_links
+               WHERE gateway_account_id = ? AND legacy_vault_user_id = ?
+                 AND status = 'unlinked' AND archived_space_ids_json IS NOT NULL
+               ORDER BY unlinked_at DESC, created_at DESC LIMIT 1""",
+            (gateway_account_id, legacy_vault_user_id),
+        ).fetchall()
+        restore_candidates: set[str] = set()
+        for prev_row in prev_unlinked_rows:
+            try:
+                parsed_ids = json.loads(str(prev_row["archived_space_ids_json"] or "[]"))
+                if isinstance(parsed_ids, list):
+                    restore_candidates.update(str(sid) for sid in parsed_ids if sid)
+            except (TypeError, ValueError):
+                pass
+        for sid in sorted(restore_candidates):
+            if sid == linked_space_id:
+                continue
+            updated_cur = db.execute(
+                """UPDATE gateway_agent_spaces
+                   SET status = 'active', revision = revision + 1, updated_at = ?
+                   WHERE space_id = ? AND environment = ? AND owner_memo_did = ?
+                     AND vault_user_id = ? AND namespace = ? AND status = 'archived'""",
+                (
+                    now_iso,
+                    sid,
+                    claims.environment,
+                    linked_owner_did,
+                    legacy_vault_user_id,
+                    legacy_namespace,
+                ),
+            )
+            if updated_cur.rowcount > 0:
+                restored_space_ids.append(sid)
+
         db.execute(
             """UPDATE gateway_account_link_challenges
                SET consumed_at = ? WHERE challenge_id = ?""",
@@ -1211,7 +1250,8 @@ def op_account_link_confirm(
                SET status = 'linked', owner_memo_did = ?,
                    post_link_counts_json = ?, confirmed_at = ?,
                    previous_vault_user_id = ?, previous_namespace = ?,
-                   tenant_rebound = ?, dual_tenant_detected = ?
+                   tenant_rebound = ?, dual_tenant_detected = ?,
+                   archived_space_ids_json = NULL
                WHERE link_id = ?""",
             (
                 linked_owner_did,
@@ -1239,6 +1279,7 @@ def op_account_link_confirm(
             "zero_data_loss": pre_counts == post_counts,
             "verified_via": verified_via,
             "linked_space_id": linked_space_id,
+            "restored_space_ids": restored_space_ids,
             "linked_project_ids": linked_project_ids,
             "tenant_rebound": tenant_rebound,
             "dual_tenant_detected": dual_tenant_detected,
@@ -1346,14 +1387,45 @@ def op_account_link_unlink(
                     legacy_vault_user_id,
                 ),
             ).fetchone()
-        if space_row is not None:
-            archived_space_id = str(space_row["space_id"])
+        # 同步归档该历史账号关联期间创建的全部 Gateway 活跃空间，彻底阻止解除关联后继续读取原租户记忆与资料
+        archived_space_ids: list[str] = []
+        archived_space_id: str | None = None
+        if space_owner:
+            active_spaces = db.execute(
+                """SELECT space_id, client_space_key FROM gateway_agent_spaces
+                   WHERE environment = ? AND owner_memo_did = ?
+                     AND vault_user_id = ? AND status = 'active'""",
+                (claims.environment, space_owner, legacy_vault_user_id),
+            ).fetchall()
+        else:
+            active_spaces = db.execute(
+                """SELECT space_id, client_space_key FROM gateway_agent_spaces
+                   WHERE environment = ? AND vault_user_id = ? AND status = 'active'""",
+                (claims.environment, legacy_vault_user_id),
+            ).fetchall()
+        legacy_key = f"legacy:{legacy_vault_user_id}"
+        for sp in active_spaces:
+            sid = str(sp["space_id"])
+            archived_space_ids.append(sid)
+            if str(sp["client_space_key"]) == legacy_key:
+                archived_space_id = sid
             db.execute(
                 """UPDATE gateway_agent_spaces
                    SET status = 'archived', revision = revision + 1, updated_at = ?
                    WHERE space_id = ?""",
-                (now_iso, archived_space_id),
+                (now_iso, sid),
             )
+        if archived_space_id is None and archived_space_ids:
+            archived_space_id = archived_space_ids[0]
+        db.execute(
+            """UPDATE gateway_account_links
+               SET archived_space_ids_json = ?
+               WHERE link_id = ?""",
+            (
+                json.dumps(archived_space_ids, separators=(",", ":")),
+                str(row["link_id"]),
+            ),
+        )
 
         # 解除关联时可逆恢复 vault_memo_did_links 指针，绝不删除任何历史业务数据
         row_keys = set(row.keys())
@@ -1406,6 +1478,7 @@ def op_account_link_unlink(
             "action": "unlinked",
             "historical_data_deleted": False,
             "archived_space_id": archived_space_id,
+            "archived_space_ids": archived_space_ids,
             "binding_restored": binding_restored,
             "after_unlink_counts": after_unlink_counts,
             "counts_preserved": (
